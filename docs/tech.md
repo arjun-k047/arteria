@@ -154,7 +154,7 @@ the summary counts it apart from wrong answers.
 - The judge must start with `PASS` or `FAIL` in capitals, then a colon or line break and a reason. No reason,
   both words, Markdown or text before the verdict makes it `JudgeBroke`. So does no reply. Neither is a pass.
 - Until 1 January 2027 the judge was asked for `{"pass": true, "reason": "..."}`, and left out a quote in 9 of 72
-  replies. A reply in valid JSON is still read, so older cassettes get the same grades.
+  replies. With `PASS` or `FAIL`, none of 72 was unreadable. A reply in valid JSON is still read, so older cassettes get the same grades.
 - `arteria-regrade` uses `Judge.Recorded`, which takes the judge's model and prompt from the cassette.
   `arteria run` refuses to continue a judge cassette made with other instructions: give it a new file.
 - An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
