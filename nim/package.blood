@@ -1,0 +1,10 @@
+Package {
+    name: "arteria.nim"
+    version: "0.1.0"
+    src: "src"
+    caps: [.Net, .Clock, .Random, .Fs, .Scheduler, .Process]
+    deps: [
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [.Fs, .Clock] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

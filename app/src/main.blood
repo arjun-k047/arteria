@@ -1,0 +1,2 @@
+namespace arteria
+pub fn main() {}

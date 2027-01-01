@@ -1,0 +1,8 @@
+Package {
+    name: "arteria.model"
+    version: "0.1.0"
+    src: "src"
+    caps: [.Fs, .Clock]
+    test_caps: [.Scheduler]
+    deps: [Dep { name: "ratelimit", source: .Blood, caps: [] }]
+}

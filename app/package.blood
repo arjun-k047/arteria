@@ -1,0 +1,13 @@
+Package {
+    name: "arteria"
+    version: "0.1.0"
+    entry: "arteria.main"
+    src: "src"
+    caps: [.Net, .Clock, .Random, .Fs, .Scheduler, .Process, .Env, .Stdio]
+    deps: [
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [.Fs, .Clock] }
+        Dep { name: "arteria.nim", source: .Path { path: "../nim" }, caps: [.Net, .Clock, .Random, .Fs, .Scheduler, .Process] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}
