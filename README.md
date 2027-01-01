@@ -102,3 +102,7 @@ to `results/`.
 | `cassettes/tax/`, `results/tax/` | recorded answers, and the results CI compares with |
 | `suites/judge/`, `cassettes/judge/` | the answers written to test the judge, and its replies |
 | `docs/tech.md` | how it works in detail |
+
+## Licence
+
+[MIT](LICENSE)
