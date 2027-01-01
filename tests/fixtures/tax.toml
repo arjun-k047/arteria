@@ -1,0 +1,26 @@
+# A made-up suite with one case for each way a case can end.
+name = "tax-fixture"
+
+[[cases]]
+id = "single-deduction"
+question = "What is the standard deduction for a single filer?"
+[cases.check.Number]
+expected_cents = 1460000
+must_cite = ["p501"]
+
+[[cases]]
+id = "joint-deduction"
+question = "What is the standard deduction for a married couple filing jointly?"
+[cases.check.Number]
+expected_cents = 2920000
+
+[[cases]]
+id = "form-name"
+question = "Which form lists itemized deductions?"
+[cases.check.Contains]
+text = "Schedule A"
+
+[[cases]]
+id = "next-year"
+question = "What will the deduction be in ten years?"
+check = "Abstain"

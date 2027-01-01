@@ -1,0 +1,1 @@
+{"suite":"tax-fixture","cases":[{"id":"single-deduction","verdicts":["Pass","Pass","Pass"]},{"id":"joint-deduction","verdicts":["Pass",{"Fail":{"note":"expected $29,200.00, found $27,700.00"}},"Pass"]},{"id":"form-name","verdicts":["Pass","Pass",{"NoAnswer":{"why":"none saved for case form-name, run 3"}}]},{"id":"next-year","verdicts":["Pass","Pass","Pass"]}]}

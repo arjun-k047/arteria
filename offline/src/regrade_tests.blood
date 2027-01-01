@@ -1,0 +1,101 @@
+namespace arteria.offline.regrade
+
+const SUITE: str = r#"name = "mini"
+
+[[cases]]
+id = "total"
+question = "What is the total?"
+[cases.check.Number]
+expected_cents = 1250
+
+[[cases]]
+id = "unknown"
+question = "Who signed it?"
+check = "Abstain"
+"#
+
+fn entry(case_id: str, run: u64, question: str, text: str) -> str {
+    (arteria.model.Entry {
+        case_id: case_id.clone(),
+        run,
+        model: "m",
+        prompt_id: "v1",
+        question: question.clone(),
+        latency_ms: 5,
+        text: text.clone(),
+    }).to_line()
+}
+
+fn tape() -> str {
+    let out = entry("unknown", 1, "Who signed it?", "I cannot tell.")
+    out.push(entry("total", 2, "What is the total?", "$$99.00"))
+    out.push(entry("total", 1, "What is the total?", "It is $$12.50."))
+    out.push(entry("unknown", 2, "Who signed it?", "It does not say."))
+    out
+}
+
+/// Regrades two texts and gives the exit code, standard output and standard error.
+fn outcome(suite: str, cassette: str) -> (u8, str, str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("s.toml", suite)?
+    std.sys.write_text("c.jsonl", cassette)?
+    provide { std.sys.Stdio.Capture } {
+        let code = run(Regrade { suite: "s.toml", cassette: "c.jsonl", out: .Some("r.json") })
+        (code, std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
+    }
+}
+
+test "saved answers are graded in suite order, whatever order they were saved in" {
+    provide { std.sys.MemFs } {
+        let (code, out, err) = outcome(SUITE, tape())?
+        assert err == ""
+        assert out == "m with prompt v1\nFAIL total 1/2 (50.0%): expected $$12.50, found $$99.00\npass unknown 2/2 (100.0%)\nmini: 1 of 2 cases passed every run, 0 asks unanswered, 0 judgements unreadable\n"
+        assert code == 0
+    }
+}
+
+test "regrading twice gives the same bytes" {
+    provide { std.sys.MemFs } {
+        let first = outcome(SUITE, tape())?
+        let saved = std.sys.Fs.read_text("r.json")?
+        assert outcome(SUITE, tape())? == first
+        assert std.sys.Fs.read_text("r.json")? == saved
+    }
+}
+
+test "the results file is one that compare reads" {
+    provide { std.sys.MemFs } {
+        let _ = outcome(SUITE, tape())?
+        let .Ok(r) = arteria.core.parse_results(std.sys.Fs.read_text("r.json")?) else { fail std.Malformed { at: 0 } }
+        assert arteria.core.summarize(r).stable == 1
+    }
+}
+
+test "a missing answer and a reworded question are unanswered, not passes" {
+    provide { std.sys.MemFs } {
+        let cassette = entry("total", 1, "What was the total?", "$$12.50")
+        let (code, out, _) = outcome(SUITE, cassette)?
+        assert code == 0
+        assert out.contains("FAIL total 0/1 (0.0%): no answer: the question changed after the answer was saved\n")
+        assert out.contains("FAIL unknown 0/1 (0.0%): no answer: none saved for case unknown, run 1\n")
+        assert out.contains("2 asks unanswered")
+    }
+}
+
+test "answers to removed cases are mentioned" {
+    provide { std.sys.MemFs } {
+        let (code, _, err) = outcome(SUITE, "${tape()}${entry("gone", 1, "?", "x")}")?
+        assert code == 0
+        assert err == "arteria: 1 saved answers are for cases not in the suite\n"
+    }
+}
+
+test "files that cannot be graded exit 2 and name the place" {
+    provide { std.sys.MemFs } {
+        let (code, out, err) = outcome(SUITE, "${tape()}{")?
+        assert code == 2 && out == ""
+        assert err.starts_with("arteria: c.jsonl: line 5: is not a saved answer")
+        let (code, out, err) = outcome("name = 3", tape())?
+        assert code == 2 && out == ""
+        assert err.starts_with("arteria: s.toml: name: ")
+    }
+}

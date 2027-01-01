@@ -1,9 +1,93 @@
-/// `arteria-regrade`: grades saved answers again. Needs the replay layer, which does not exist yet.
+/// `arteria-regrade --suite SUITE --cassette CASSETTE`: grades saved answers again.
 namespace arteria.offline.regrade
 
+/// Replayed answers arrive at once, so this only has to be longer than nothing.
+const TIMEOUT_SECONDS: i64 = 60
+
+@derive(cli.Command)
+pub struct Regrade {
+    @cli.Command(help: "Suite file")
+    suite: str,
+    @cli.Command(help: "Saved answers, one JSON object per line")
+    cassette: str,
+    @cli.Command(help: "Where to write results for arteria-compare")
+    out: Option<str>,
+}
+
+/// Something wrong with a file, ready to show.
+struct Unusable { detail: str }
+
 pub fn main() -> u8 {
-    provide { std.sys.SystemStdio } {
-        std.sys.Stdio.eprintln("arteria: regrade is not built yet")
-        2
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<Regrade>("arteria-regrade", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 when the answers were graded, whatever the grades, and 2 when they could
+/// not be.
+pub fn run(flags: Regrade) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let suite = read_suite(flags.suite)?
+        let tape = read_cassette(flags.cassette)?
+        let first = tape.entries[0].clone()
+        let extra = unused(suite, tape)
+        if extra > 0 { std.sys.Stdio.eprintln("arteria: $extra saved answers are for cases not in the suite") }
+        let results = regrade(suite, move tape)
+        if flags.out is .Some(path) { std.sys.write_text(path, arteria.core.format_results(results))? }
+        std.sys.Stdio.write_out("${first.model} with prompt ${first.prompt_id}\n${arteria.core.format_summary(results)}")?
+        0
+    } catch {
+        Unusable { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+/// Runs the suite against the cassette. A case the cassette lacks a run of is graded as unanswered.
+pub fn regrade(suite: arteria.core.Suite, move tape: arteria.model.Cassette) -> arteria.core.Results requires !tape.entries.is_empty() {
+    let setup = arteria.runner.Setup {
+        model: tape.entries[0].model.clone(),
+        prompt_id: tape.entries[0].prompt_id.clone(),
+        instructions: "",
+        runs: arteria.core.Runs(tape.runs()),
+        workers: 1,
+        timeout: std.time.seconds(TIMEOUT_SECONDS),
+    }
+    provide { std.tasks.Tasks.Deterministic, arteria.model.Model.Replay(move tape) } {
+        arteria.runner.run_suite(suite, setup)
+    }
+}
+
+priv fn unused(suite: arteria.core.Suite, tape: arteria.model.Cassette) -> u64 {
+    let known: Set<str> = Set.new()
+    for c in suite.cases { let _ = known.insert(c.id.clone()) }
+    let n: u64 = 0
+    for e in tape.entries { if !known.contains(e.case_id) { n = n + 1 } }
+    n
+}
+
+priv fn read_suite(path: str) -> arteria.core.Suite needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    match move arteria.core.parse_suite(read_file(path)?) {
+        .Ok(suite) => suite,
+        .Err(e) => { fail Unusable { detail: "$path: ${e.describe()}" } }
+    }
+}
+
+priv fn read_cassette(path: str) -> arteria.model.Cassette needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    match move arteria.model.parse_cassette(read_file(path)?) {
+        .Ok(tape) => tape,
+        .Err(e) => { fail Unusable { detail: "$path: line ${e.line}: ${e.problem}" } }
+    }
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail Unusable { detail: "$path: not UTF-8" } }
+        _ => ?
     }
 }

@@ -1,9 +1,14 @@
 /// Programs that grade and compare saved answers. Leaving `.Net` out of `caps` is what keeps them
-/// offline: `blood check` refuses any change that gives them the network.
+/// offline: `blood check` refuses any change that gives them the network. Everything they depend on
+/// has empty `caps`.
 Package {
     name: "arteria.offline"
     version: "0.1.0"
     src: "src"
     caps: [.Fs, .Env, .Stdio]
-    deps: [Dep { name: "arteria.core", source: .Path { path: "../core" }, caps: [] }]
+    deps: [
+        Dep { name: "arteria.core", source: .Path { path: "../core" }, caps: [] }
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [] }
+        Dep { name: "arteria.runner", source: .Path { path: "../runner" }, caps: [] }
+    ]
 }

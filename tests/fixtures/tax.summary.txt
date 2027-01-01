@@ -1,0 +1,6 @@
+made-up/model with prompt v1
+pass single-deduction 3/3 (100.0%)
+FAIL joint-deduction 2/3 (66.6%): expected $29,200.00, found $27,700.00
+FAIL form-name 2/3 (66.6%): no answer: none saved for case form-name, run 3
+pass next-year 3/3 (100.0%)
+tax-fixture: 2 of 4 cases passed every run, 1 asks unanswered, 0 judgements unreadable

@@ -1,0 +1,11 @@
+{"case_id":"joint-deduction","run":1,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a married couple filing jointly?","latency_ms":800,"text":"$29,200"}
+{"case_id":"single-deduction","run":1,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a single filer?","latency_ms":837,"text":"It is $14,600 (p501)."}
+{"case_id":"form-name","run":1,"model":"made-up/model","prompt_id":"v1","question":"Which form lists itemized deductions?","latency_ms":874,"text":"Use Schedule A."}
+{"case_id":"next-year","run":1,"model":"made-up/model","prompt_id":"v1","question":"What will the deduction be in ten years?","latency_ms":911,"text":"I cannot tell from these documents."}
+{"case_id":"single-deduction","run":2,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a single filer?","latency_ms":948,"text":"$14,600.00, see p501"}
+{"case_id":"form-name","run":2,"model":"made-up/model","prompt_id":"v1","question":"Which form lists itemized deductions?","latency_ms":985,"text":"That is **Schedule\nA** of Form 1040."}
+{"case_id":"joint-deduction","run":2,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a married couple filing jointly?","latency_ms":1022,"text":"About $27,700"}
+{"case_id":"next-year","run":2,"model":"made-up/model","prompt_id":"v1","question":"What will the deduction be in ten years?","latency_ms":1059,"text":"The sources don't say."}
+{"case_id":"single-deduction","run":3,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a single filer?","latency_ms":1096,"text":"p501 gives 14,600"}
+{"case_id":"joint-deduction","run":3,"model":"made-up/model","prompt_id":"v1","question":"What is the standard deduction for a married couple filing jointly?","latency_ms":1133,"text":"$29,200."}
+{"case_id":"next-year","run":3,"model":"made-up/model","prompt_id":"v1","question":"What will the deduction be in ten years?","latency_ms":1170,"text":"That is not specified."}
