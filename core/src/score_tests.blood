@@ -98,7 +98,7 @@ test "a different amount never passes" (seed: u64, mut t: std.Tape) {
     assert !passes(number(cents), "It is $text.")
 }
 
-test "adding lines with no numbers never flips a pass to a fail" (seed: u64, mut t: std.Tape) {
+test "adding lines with no numbers and no refusal never flips a pass to a fail" (seed: u64, mut t: std.Tape) {
     let cents = t.pick(1_000_000_000)
     let amount = spell(mut t, cents)
     let before = line_without_numbers(mut t)
@@ -113,5 +113,27 @@ test "any text at all gets a verdict, and the same one twice" (seed: u64, mut t:
     let answer = t.utf8(200)
     for check in [number(t.pick(10_000)), Check.Contains { text: "a" }, Check.Pattern { regex: "\\d+" }, Check.Abstain] {
         assert score(check, answer) == score(check, answer)
+    }
+}
+
+test "a number answer that also declines fails" {
+    for answer in [
+        "I cannot determine the 2026-27 threshold. For 2024-25 it was $$18,200.",
+        "It was $$18,200 last year, but I don\u{2019}t know this year's.",
+        "$$18,200? I'm not sure.",
+        "I am\nunable to confirm it. Perhaps $$18,200.",
+    ] {
+        assert score(number(1_820_000), answer) == (Verdict.Fail { note: "gives the amount but declines to answer" })
+    }
+}
+
+test "a number answer may use the same words about something else" {
+    for answer in [
+        "$$18,200. If you are not sure, ask the ATO.",
+        "$$18,200. You need to know your residency status.",
+        "$$18,200. A company cannot tell the ATO otherwise.",
+        "$$18,200. Part VII cannot answer more.",
+    ] {
+        assert score(number(1_820_000), answer) == Verdict.Pass
     }
 }

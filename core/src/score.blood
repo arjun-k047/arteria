@@ -26,7 +26,8 @@ priv fn pass_if(ok: bool, note: str) -> Verdict {
     if ok { .Pass } else { .Fail { note: note.clone() } }
 }
 
-/// Passes when the exact amount appears anywhere in the answer and every source is cited.
+/// Passes when the exact amount appears anywhere in the answer, every source is cited and the writer does
+/// not decline to answer.
 priv fn score_number(expected: u64, must_cite: Vec<str>, answer: str) -> Verdict {
     let found = amounts(answer)
     if !found.contains(expected) {
@@ -34,7 +35,17 @@ priv fn score_number(expected: u64, must_cite: Vec<str>, answer: str) -> Verdict
         return .Fail { note: "expected ${format_cents(expected)}, found $seen" }
     }
     if missing_source(must_cite, answer) is .Some(source) { return .Fail { note: "missing citation $source" } }
-    .Pass
+    pass_if(!says_cannot_answer(answer), "gives the amount but declines to answer")
+}
+
+/// True when the writer declines in the first person. "If you are not sure, ask" does not count.
+priv fn says_cannot_answer(answer: str) -> bool {
+    for phrase in DECLINES {
+        for subject in ["I", "I'm", "I am"] {
+            if has_words(answer, "$subject $phrase") { return true }
+        }
+    }
+    false
 }
 
 priv fn score_pattern(pattern: str, answer: str) -> Verdict {
