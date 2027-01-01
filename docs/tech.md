@@ -145,7 +145,7 @@ the summary counts it apart from wrong answers.
 
 | Check | Passes when |
 |---|---|
-| `Number` | the exact amount appears anywhere in the answer, and every `must_cite` appears as whole words |
+| `Number` | the exact amount appears anywhere in the answer, every `must_cite` appears as whole words, and the writer does not decline |
 | `Contains` | the text appears as whole words, ignoring case and line breaks |
 | `Pattern` | the regex matches anywhere; case matters unless it starts with `(?i)` |
 | `Abstain` | the answer says it cannot answer, and gives no `$` amount |
@@ -155,7 +155,9 @@ the summary counts it apart from wrong answers.
   Neither is a pass.
 - An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
   $13,850" passes for 14,600.
-  **Decision, 1 January 2027:** this rule stays for now. What real answers showed is in the Phase 3 report.
+- **Decision, 1 January 2027:** `Number` fails an answer that declines, even with the right amount in it.
+  Only first-person wording counts, such as "I cannot determine" or "I'm not sure". Advice like "if you are
+  not sure, ask the ATO" does not. "It cannot be determined" is not caught.
 - Amounts must be exact. `$1.5 million`, `12%`, `-$5` and `p501` are not read as money.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so
