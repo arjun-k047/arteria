@@ -323,3 +323,41 @@ To repeat it: `build/arteria-handcheck cassettes/phase3/*.judge.jsonl --marks ca
 - The number of repeated calls is not recorded, only that the total stayed within the limit.
 - Stopping a real connection that has gone silent is still untested.
 - The recordings are in `cassettes/`, which git ignores. Phase 4 needs a chosen set that CI can read.
+
+# Phase 4 report
+
+GitHub now checks the code and grades the recorded answers again on every push. It uses no key and never calls a
+model.
+
+## Built
+
+- **Recordings in the repository:** the final 240 answers and 72 judge replies, in `cassettes/tax/`. They were
+  scanned for keys and personal details first. The other recordings stay ignored.
+- **Baseline:** `results/tax/` holds the accepted results and a generated report, `results/tax/report.md`.
+- **`arteria-report`:** writes that report: pass rates, cases that passed every run, and what changed against the
+  baseline and between prompts.
+- **`scripts/check-recordings.sh`:** the check CI runs. It also works on a laptop.
+- **Workflow:** `.github/workflows/check.yml`, read-only, with Blood pinned by SHA-256 and actions by commit.
+- **README:** what Arteria is, its results, limits and how to run it.
+
+## Gate
+
+| Check | Result |
+|---|---|
+| CI green with no key | pass in 81 seconds: [run 53089499598](https://github.com/arjun-k047/arteria/actions/runs/53089499598) |
+| A worse prompt fails CI | pass: [run 53089658061](https://github.com/arjun-k047/arteria/actions/runs/53089658061) stopped at "Grade the recorded answers" |
+| A wrong expected value, a removed recording, an edited report | each fails the script, tried on copies |
+
+The worse prompt is a real one. On a branch, since deleted, Inkling's v1 answers were replaced with its v2 answers.
+CI named the case that got worse, `no-abn-label`.
+
+## Limits
+
+- CI grades old answers, so it cannot notice that a model has changed. That needs new recordings, which cost calls.
+- Only a case that used to pass every run can regress. One that falls from 2 of 3 to none is not reported as a
+  regression, but the report changes, so the check still fails until the change is accepted.
+- The judge's weaknesses from Phase 3 are in the baseline too. Accepting a baseline does not make it right.
+
+## Next
+
+Phase 5 is optional: build `core` for WebAssembly, so that a web page can grade a recording in the browser.
