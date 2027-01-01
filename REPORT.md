@@ -187,6 +187,9 @@ models with two prompts. Regrading the saved answers offline gives the same resu
 
 ## Results
 
+These are the scores as first graded. Two grading changes followed; the final scores are under "Judge reply
+format" below.
+
 | | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
 |---|---|---|---|---|
 | Facts (42) | 25 | 26 | 33 | 31 |
@@ -266,10 +269,27 @@ before the change and have no verdicts for these cases.
 The judge is now asked to start with PASS or FAIL, then give one short reason, instead of writing JSON. Anything
 unclear is still `JudgeBroke` and never a pass.
 
-- **Not tried on the real judge yet.** It was built and tested offline, with no calls.
-- **The scores above do not change.** The recorded replies are still read as before, and the 9 malformed ones stay
-  unreadable. They are now test data.
-- Grading the saved answers again with the new format would take 72 judge calls: 6 cases, 3 runs, 4 pairs.
+The judge then graded all 72 saved answers to the 6 judge-graded cases again: 72 new replies saved, under a limit
+of 80 calls. No model was asked again. **These are the final Phase 3 scores.**
+
+| | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
+|---|---|---|---|---|
+| Unreadable replies (18), JSON | 6 | 1 | 2 | 0 |
+| Unreadable replies (18), PASS or FAIL | 0 | 0 | 0 | 0 |
+| All (60), JSON | 37 (62%) | 39 (65%) | 49 (82%) | 49 (82%) |
+| **All (60), PASS or FAIL** | **41 (68%)** | **41 (68%)** | **51 (85%)** | **49 (82%)** |
+| Cases that passed every time (20) | 12 | 12 | 17 | 16 |
+
+- **v2 is no better than v1** on this suite: the same for Nemotron, two answers lower for Inkling.
+- **Inkling is ahead of Nemotron** with both prompts.
+- **The new format works:** no unreadable replies, down from 9.
+- **One verdict changed** among the 63 that were readable before. For no-abn-split, run 1 of Nemotron with v2, the
+  judge first failed the answer for never mentioning the $75 limit, and now passes it. The answer does not mention
+  that limit, so the new verdict looks too generous. It was not on the hand-check sheet.
+- **The hand check still gives 19 of 20** against the new verdicts, with the same single difference.
+- The judge passed all 36 decline answers again, so whether it would catch a bad one is still untested.
+
+The recordings are in `cassettes/phase3/rule4/`. Regrading them offline gives the same results as the live run.
 
 ## Gate
 
