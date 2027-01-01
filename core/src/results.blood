@@ -1,0 +1,141 @@
+/// The outcome of a run, and how two runs compare.
+namespace arteria.core
+
+/// Every verdict one case got, one per run.
+@derive(std.Json, std.Eq, std.Show)
+pub struct CaseResult {
+    pub id: str,
+    pub verdicts: Vec<Verdict>,
+}
+
+/// What a results file holds.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Results {
+    pub suite: str,
+    pub cases: Vec<CaseResult>,
+}
+
+@derive(std.Eq, std.Show)
+pub struct BadResults {
+    pub detail: str,
+}
+
+@derive(std.Eq, std.Show, Copy)
+pub struct Summary {
+    pub cases: u64,
+    /// Cases that passed every run.
+    pub stable: u64,
+    pub broken_judgements: u64,
+}
+
+/// A case that used to pass every run and no longer does.
+@derive(std.Eq, std.Show)
+pub struct Regression {
+    pub id: str,
+    /// Why the first run that did not pass was turned down.
+    pub note: str,
+}
+
+@derive(std.Eq, std.Show)
+pub struct Comparison {
+    pub regressed: Vec<Regression>,
+    /// Cases that used to pass and are not in the new results.
+    pub missing: Vec<str>,
+    pub fixed: Vec<str>,
+}
+
+/// The share of runs that passed, in thousandths, rounded down.
+pub fn pass_rate(passed: u64, total: u64) -> Permille requires total > 0 && passed <= total {
+    Permille(passed * 1000 / total)
+}
+
+/// True when the case ran and every run passed.
+pub fn CaseResult.is_stable(c: CaseResult) -> bool {
+    !c.verdicts.is_empty() && passed_runs(c) == c.verdicts.len()
+}
+
+/// `None` when the case never ran.
+pub fn CaseResult.rate(c: CaseResult) -> Option<Permille> {
+    if c.verdicts.is_empty() { .None } else { .Some(pass_rate(passed_runs(c), c.verdicts.len())) }
+}
+
+priv fn passed_runs(c: CaseResult) -> u64 {
+    let n: u64 = 0
+    for v in c.verdicts {
+        if v is .Pass { n = n + 1 }
+    }
+    n
+}
+
+pub fn summarize(r: Results) -> Summary {
+    let out = Summary { cases: r.cases.len(), stable: 0, broken_judgements: 0 }
+    for c in r.cases {
+        if c.is_stable() { out.stable = out.stable + 1 }
+        for v in c.verdicts {
+            if v is .JudgeBroke { .. } { out.broken_judgements = out.broken_judgements + 1 }
+        }
+    }
+    out
+}
+
+pub fn format_results(r: Results) -> str {
+    let out = std.json.encode(r)
+    out.push("\n")
+    out
+}
+
+/// Refuses results that could not be compared fairly: a case with no runs, or one listed twice.
+pub fn parse_results(text: str) -> Result<Results, BadResults> {
+    let r = try { std.json.decode<Results>(text)? } catch {
+        e => { return .Err(BadResults { detail: "not a results file: $e" }) }
+    }
+    let seen: Set<str> = Set.new()
+    for c in r.cases {
+        if c.verdicts.is_empty() { return .Err(BadResults { detail: "case ${c.id} has no runs" }) }
+        if !seen.insert(c.id.clone()) { return .Err(BadResults { detail: "case ${c.id} appears twice" }) }
+    }
+    .Ok(r)
+}
+
+/// True when nothing that used to pass has stopped passing.
+pub fn Comparison.is_clean(c: Comparison) -> bool {
+    c.regressed.is_empty() && c.missing.is_empty()
+}
+
+/// Compares two runs of one suite. A case passes a run of the suite only when it is stable.
+pub fn compare(before: Results, after: Results) -> Result<Comparison, BadResults> {
+    if before.suite != after.suite {
+        return .Err(BadResults { detail: "the results are for different suites: ${before.suite} and ${after.suite}" })
+    }
+    let out = Comparison { regressed: [], missing: [], fixed: [] }
+    for old in before.cases {
+        match find_case(after, old.id) {
+            .None => { if old.is_stable() { out.missing.push(old.id.clone()) } }
+            .Some(new) => {
+                if old.is_stable() && !new.is_stable() {
+                    out.regressed.push(Regression { id: old.id.clone(), note: first_problem(new) })
+                }
+                if !old.is_stable() && new.is_stable() { out.fixed.push(old.id.clone()) }
+            }
+        }
+    }
+    .Ok(out)
+}
+
+priv fn find_case(r: Results, id: str) -> Option<CaseResult> {
+    for c in r.cases {
+        if c.id == id { return .Some(c.clone()) }
+    }
+    .None
+}
+
+priv fn first_problem(c: CaseResult) -> str {
+    for v in c.verdicts {
+        match v {
+            .Pass => {}
+            .Fail { note } => { return note.clone() }
+            .JudgeBroke { .. } => { return "the judge gave no verdict" }
+        }
+    }
+    "it did not run"
+}

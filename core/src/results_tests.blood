@@ -1,0 +1,85 @@
+namespace arteria.core
+
+fn fail_verdict() -> Verdict { Verdict.Fail { note: "wrong" } }
+fn ran(id: str, move verdicts: Vec<Verdict>) -> CaseResult { CaseResult { id: id.clone(), verdicts } }
+fn results(move cases: Vec<CaseResult>) -> Results { Results { suite: "tax", cases } }
+
+test "a pass rate is in thousandths, rounded down" {
+    assert pass_rate(0, 3) == 0
+    assert pass_rate(2, 3) == 666
+    assert pass_rate(3, 3) == 1000
+}
+
+test "a pass rate is exact for any counts" (seed: u64, mut t: std.Tape) {
+    let total = 1 + t.pick(1_000_000)
+    let passed = t.pick(total + 1)
+    let rate: u64 = pass_rate(passed, total)
+    assert rate * total <= passed * 1000
+    assert (rate + 1) * total > passed * 1000
+}
+
+test "stable means every run passed" {
+    assert ran("a", [.Pass, .Pass]).is_stable()
+    assert !ran("a", [.Pass, fail_verdict()]).is_stable()
+    assert !ran("a", [.Pass, .JudgeBroke { raw: "?" }]).is_stable()
+    assert !ran("a", []).is_stable()
+    let .Some(rate) = ran("a", [.Pass, fail_verdict()]).rate() else { fail BadResults { detail: "no rate" } }
+    assert rate == 500
+    assert ran("a", []).rate() is .None
+}
+
+test "a summary counts stable cases and broken judgements" {
+    let s = summarize(results([ran("a", [.Pass]), ran("b", [.Pass, fail_verdict()]), ran("c", [.JudgeBroke { raw: "?" }])]))
+    assert s == Summary { cases: 3, stable: 1, broken_judgements: 1 }
+}
+
+test "results survive a trip through their file format" {
+    let r = results([ran("a", [.Pass, fail_verdict()]), ran("b", [.JudgeBroke { raw: "{" }])])
+    assert parse_results(format_results(r)) == Result.Ok(move r)
+}
+
+test "a results file must be usable for comparison" {
+    assert parse_results("{") is .Err(_)
+    assert parse_results(format_results(results([ran("a", [])]))) == Result.Err(BadResults { detail: "case a has no runs" })
+    assert parse_results(format_results(results([ran("a", [.Pass]), ran("a", [.Pass])])))
+        == Result.Err(BadResults { detail: "case a appears twice" })
+}
+
+test "only cases that passed every run before can regress" {
+    let old = results([ran("kept", [.Pass]), ran("broke", [.Pass]), ran("flaky", [.Pass, .Pass]), ran("bad", [fail_verdict()]), ran("fixed", [fail_verdict()])])
+    let new = results([ran("kept", [.Pass]), ran("broke", [fail_verdict()]), ran("flaky", [.Pass, fail_verdict()]), ran("bad", [fail_verdict()]), ran("fixed", [.Pass]), ran("new", [fail_verdict()])])
+    let c = compare(old, new)?
+    assert c.regressed == [Regression { id: "broke", note: "wrong" }, Regression { id: "flaky", note: "wrong" }]
+    assert c.fixed == ["fixed"]
+    assert c.missing == []
+    assert !c.is_clean()
+}
+
+test "a passing case that disappears blocks the comparison" {
+    let c = compare(results([ran("a", [.Pass]), ran("b", [fail_verdict()])]), results([]))?
+    assert c.missing == ["a"]
+    assert !c.is_clean()
+}
+
+test "a broken judgement counts as no longer passing" {
+    let c = compare(results([ran("a", [.Pass])]), results([ran("a", [.JudgeBroke { raw: "oops" }])]))?
+    assert c.regressed == [Regression { id: "a", note: "the judge gave no verdict" }]
+}
+
+test "results of different suites are not compared" {
+    let other = Results { suite: "law", cases: [] }
+    assert compare(results([]), other) is .Err(_)
+}
+
+test "comparing a run with itself is always clean" (seed: u64, mut t: std.Tape) {
+    let cases: Vec<CaseResult> = []
+    for i in 0..t.pick(6) {
+        let verdicts: Vec<Verdict> = []
+        for _ in 0..1 + t.pick(3) { verdicts.push(if t.bool() { .Pass } else { fail_verdict() }) }
+        cases.push(ran("case $i", move verdicts))
+    }
+    let r = results(move cases)
+    let c = compare(r, r)?
+    assert c.is_clean()
+    assert c.fixed == []
+}
