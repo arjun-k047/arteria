@@ -1,0 +1,66 @@
+/// `arteria-judgecheck`: counts again what a judge got right on hand-written answers, from its saved replies.
+namespace arteria.offline.judgecheck
+
+/// Replayed replies arrive at once, so this only has to be longer than nothing.
+const TIMEOUT_SECONDS: i64 = 60
+
+@derive(cli.Command)
+pub struct JudgeCheck {
+    @cli.Command(help: "Suite file with the rubrics")
+    suite: str,
+    @cli.Command(help: "Hand-written answers, each marked good or bad")
+    answers: str,
+    @cli.Command(help: "The judge's saved replies")
+    judgements: str,
+}
+
+struct Unusable { detail: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<JudgeCheck>("arteria-judgecheck", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 when the replies were counted, whatever the count, and 2 when they could not be.
+pub fn run(flags: JudgeCheck) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let suite = match move arteria.core.parse_suite(read_file(flags.suite)?) {
+            .Ok(suite) => suite,
+            .Err(e) => { fail Unusable { detail: "${flags.suite}: ${e.describe()}" } }
+        }
+        let planted = match move arteria.core.parse_planted(read_file(flags.answers)?, suite) {
+            .Ok(planted) => planted,
+            .Err(e) => { fail Unusable { detail: "${flags.answers}: ${e.describe()}" } }
+        }
+        let tape = match move arteria.model.parse_cassette(read_file(flags.judgements)?) {
+            .Ok(tape) => tape,
+            .Err(e) => { fail Unusable { detail: "${flags.judgements}: line ${e.line}: ${e.problem}" } }
+        }
+        let judge = tape.entries[0].model.clone()
+        let prompt = tape.entries[0].prompt_id.clone()
+        let trials = provide {
+            std.tasks.Tasks.Deterministic,
+            arteria.model.Model.Replay(arteria.model.Cassette { entries: [] }, move tape),
+            arteria.model.Judge.Recorded(judge, prompt),
+        } { arteria.runner.try_judge(planted, 1, std.time.seconds(TIMEOUT_SECONDS)) }
+        std.sys.Stdio.write_out("$judge with prompt $prompt\n${arteria.core.format_trials(trials)}")?
+        0
+    } catch {
+        Unusable { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail Unusable { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+}
