@@ -7,13 +7,13 @@ Checked with Blood 0.0.29, Clang 23.1.7 and Arch Linux on 1 January 2027. The to
 
 | Folder | Package | `caps` | Holds |
 |---|---|---|---|
-| `core/` | `arteria.core` | none | cents, checks, suites, scorers, results |
-| `model/` | `arteria.model` | none | `Model` service, cassettes; Script, Replay and Cache layers |
+| `core/` | `arteria.core` | none | cents, checks, suites, scorers, reading a judge's reply, results |
+| `model/` | `arteria.model` | none | `Model` and `Judge` services, cassettes; Script, Replay, Cache and Judge.By layers |
 | `runner/` | `arteria.runner` | none | `run_suite` |
-| `live/` | `arteria.live` | Fs, Clock | Record, Limit and Retry layers |
+| `live/` | `arteria.live` | Fs, Clock | Record, Limit, Retry and Budget layers |
 | `nim/` | `arteria.nim` | Net, Clock, Random, Fs, Scheduler, Process | `Nim` layer |
 | `app/` | `arteria` | the above, Env, Stdio | the `arteria` program |
-| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade` and `arteria-compare` programs |
+| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade`, `arteria-compare` and `arteria-handcheck` programs |
 
 - `offline` depends only on `core`, `model` and `runner`, and none of those has any capability. Replay
   takes a cassette that is already parsed, so it needs no files; the program reads them.
@@ -97,16 +97,21 @@ reads as `Slower`. Use a paired test on the cases whose result changed.
 The last layer in a `provide` is asked first. A live run is:
 
 ```
-provide { Nim, Record(path), Limit(35), Retry(seed), Model.Cache(tape) } { run_suite(suite, setup) }
+provide {
+    Bearer(key), Nim, Budget(max_calls), Record(answers, judgements), Limit(35), Retry(seed),
+    Model.Cache(answers, judgements), Judge.By(judge_model),
+} { run_suite(suite, setup) }
 ```
 
+- `Budget` counts every call that reaches the provider, repeats and judging included, and refuses the rest.
 - `Record` sits next to the model, so its latency leaves out waiting and repeats.
 - `Retry` comes after `Limit`, so repeats count towards the limit. The other way round, a test measured
   47 asks in a minute instead of 35.
 - `Cache` is last, so an answer already saved costs no wait and is not saved again. It lets a stopped run
   continue, using the cassette that run wrote.
-- `Retry` repeats 429 and 5xx only, up to 5 times, after about 1, 2, 4, 8 and 16 seconds, each shortened
-  by up to half at random. A dropped connection is not repeated.
+- `Judge.By` asks through the same layers, so the judge shares the limit, repeats, recording and replay.
+- `Retry` repeats 429, 5xx and lost connections, up to 5 times, after about 1, 2, 4, 8 and 16 seconds, each shortened
+  by up to half at random.
 - The time limit for one ask is in the runner and covers waiting and repeats.
 
 ## Cassettes
@@ -114,6 +119,8 @@ provide { Nim, Record(path), Limit(35), Retry(seed), Model.Cache(tape) } { run_s
 JSON lines, one answer per case and run: `case_id`, `run`, `model`, `prompt_id`, `question`, `latency_ms`,
 `text`.
 
+- The judge's replies go to a second cassette. Its `question` holds the question, rubric and answer that
+  were judged, so a changed answer or rubric is not graded by an old reply.
 - One cassette holds one model and one prompt. Mixed, repeated or unreadable lines are refused by line
   number. This includes a last line cut short by a crash: delete it and continue.
 - Answers match by case and run, so a case that wavers between runs still does when replayed.
@@ -130,7 +137,7 @@ the summary counts it apart from wrong answers.
 
 ## Checks
 
-- `scripts/check-purity.sh`: `core` and `model` functions need nothing, `runner` only the model and tasks.
+- `scripts/check-purity.sh`: `core` and `model` functions need nothing, `runner` only the model, judge and tasks.
 - `scripts/check-regrade.sh`: builds the offline programs and compares two regrades with the committed
   output.
 
@@ -142,8 +149,10 @@ the summary counts it apart from wrong answers.
 | `Contains` | the text appears as whole words, ignoring case and line breaks |
 | `Pattern` | the regex matches anywhere; case matters unless it starts with `(?i)` |
 | `Abstain` | the answer says it cannot answer, and gives no `$` amount |
-| `Rubric` | never, until there is a judge: always `JudgeBroke` |
+| `Rubric` | every `must_cite` appears, and the judge replies `{"pass": true, "reason": "..."}` |
 
+- A judge's reply that is not that JSON, alone or in one code fence, is `JudgeBroke`. So is no reply.
+  Neither is a pass.
 - An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
   $13,850" passes for 14,600.
   **Decision, 1 January 2027:** this rule stays for now. Revisit it in Phase 3, when there are real answers
@@ -152,6 +161,18 @@ the summary counts it apart from wrong answers.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so
   is one that disappears from the new results.
+
+## Running
+
+`arteria run` takes one model and one prompt. It exits 0 when every ask was answered and graded, 1 when
+some were not (run it again to fill the gaps) and 2 when nothing could be asked. Use new cassettes for
+each model and prompt.
+
+`arteria-handcheck` picks judged answers at random and writes a page to mark by hand. The page holds no
+verdict or model name. Given the marks, it prints how often the person and the judge agree.
+
+`suites/tax.toml` holds values from ato.gov.au. That site refuses automated downloads with a 403, so they
+were read through a web search limited to it, and need a check by a person.
 
 ## Names used
 
