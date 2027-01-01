@@ -61,8 +61,10 @@ pub fn regrade(suite: arteria.core.Suite, move tape: arteria.model.Cassette, mov
         workers: 1,
         timeout: std.time.seconds(TIMEOUT_SECONDS),
     }
-    let judge = if judged.entries.is_empty() { "none" } else { judged.entries[0].model.clone() }
-    provide { std.tasks.Tasks.Deterministic, arteria.model.Model.Replay(move tape, move judged), arteria.model.Judge.By(judge) } {
+    let (judge, judge_prompt) = if judged.entries.is_empty() { ("none", "none") } else {
+        (judged.entries[0].model.clone(), judged.entries[0].prompt_id.clone())
+    }
+    provide { std.tasks.Tasks.Deterministic, arteria.model.Model.Replay(move tape, move judged), arteria.model.Judge.Recorded(judge, judge_prompt) } {
         arteria.runner.run_suite(suite, setup)
     }
 }

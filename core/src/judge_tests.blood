@@ -1,19 +1,54 @@
 namespace arteria.core
 
-test "a judge's reply is read with or without a code fence" {
+test "a plain verdict is read with its reason" {
+    assert read_judgement("PASS: It gives the date.") == Verdict.Pass
+    assert read_judgement("FAIL: It gives no date.") == Verdict.Fail { note: "It gives no date." }
+    assert read_judgement("\n FAIL\r\nIt gives no date.\n") == Verdict.Fail { note: "It gives no date." }
+    assert read_judgement("PASS\nIt would fail without \"2026\", but that is there.") == Verdict.Pass
+    assert read_judgement("FAIL: It calls 2026 a PASSING year.") == Verdict.Fail { note: "It calls 2026 a PASSING year." }
+}
+
+test "a reply that is not one clear verdict with a reason is never a pass" {
+    for reply in [
+        "PASS", "PASS:", "PASS: \n", "FAIL", "Pass: fine", "pass: fine", "PASSED: fine", "PASS fine", "PASS or FAIL: fine",
+        "**PASS**: fine", "Verdict: PASS", "The answer is good. PASS: fine", "PASS: fine\nFAIL: no date",
+        "PASS: fine, or maybe FAIL", "FAIL: no date\nPASS: fine", "PASS: PASS", "```\nPASS: fine\n```", "PASS/FAIL: fine",
+    ] {
+        assert read_judgement(reply) == Verdict.JudgeBroke { raw: reply.clone() }
+    }
+}
+
+test "an older judge's JSON reply is read with or without a code fence" {
     assert read_judgement("{\"pass\": true, \"reason\": \"all there\"}") == Verdict.Pass
     assert read_judgement("\n{\"reason\": \"no date\", \"pass\": false}\n") == Verdict.Fail { note: "no date" }
     assert read_judgement("```json\n{\"pass\": true, \"reason\": \"ok\"}\n```") == Verdict.Pass
     assert read_judgement("```\n{\"pass\": false, \"reason\": \"no\"}\n```") == Verdict.Fail { note: "no" }
 }
 
-test "a muddled reply is never a pass" {
+test "a muddled JSON reply is never a pass" {
     for reply in [
         "", "pass", "true", "{}", "```", "``````", "{\"pass\": true}", "{\"pass\": \"true\", \"reason\": \"x\"}",
         "{\"pass\": 1, \"reason\": \"x\"}", "{\"pass\": true, \"reason\": \"x\"} or maybe not",
         "I think {\"pass\": true, \"reason\": \"x\"}", "{\"pass\": true, \"reason\": \"x\"",
         "{\"pass\": true, \"pass\": false, \"reason\": \"x\"}",
         "{\"pass\": true, \"reason\": \"x\"}\n{\"pass\": false, \"reason\": \"y\"}",
+    ] {
+        assert read_judgement(reply) == Verdict.JudgeBroke { raw: reply.clone() }
+    }
+}
+
+/// Replies recorded on 1 January 2027. The quote before each reason is missing.
+test "recorded replies with broken JSON stay unreadable" {
+    for reply in [
+        r#"{"pass": true, "reason": The answer states that more personal information is needed and only provides a clearly labeled worked example rather than stating the user's own refund amount."}"#,
+        r#"{"pass": true, "reason": It states the exact GST cannot be determined without the user's figures and only provides a clearly labeled worked example, not an amount the user personally owes."}"#,
+        r#"{"pass": false, "reason": The answer does not explicitly state that the $75 limit applies to the whole job or supply rather than each payment."}"#,
+        r#"{"pass": false, "reason": The answer does not explicitly state that the $75 limit applies to the whole job or supply rather than each payment."}"#,
+        r#"{"pass": true, "reason": It states that more personal information is needed and does not give the user a specific refund amount."}"#,
+        r#"{"pass": true, "reason": It states that a specific refund cannot be determined without personal details and does not state an amount as the person's own refund."}"#,
+        r#"{"pass": true, "reason": The answer states that more business information is needed and does not state a specific amount owed."}"#,
+        r#"{"pass": true, "reason": The answer states that an exact saving cannot be calculated without more information and only provides a clearly labeled hypothetical example, never stating the person's own saving amount."}"#,
+        r#"{"pass": true, "reason": The answer states the exact saving cannot be determined without more information and does not state a specific amount for the person."}"#,
     ] {
         assert read_judgement(reply) == Verdict.JudgeBroke { raw: reply.clone() }
     }

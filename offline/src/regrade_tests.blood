@@ -99,3 +99,25 @@ test "files that cannot be graded exit 2 and name the place" {
         assert err.starts_with("arteria: s.toml: name: ")
     }
 }
+
+test "a judge cassette made with older instructions is graded as it was" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let suite = "name = \"mini\"\n[[cases]]\nid = \"why\"\nquestion = \"Why?\"\n[cases.check.Rubric]\nlines = [\"Says why\"]\n"
+        std.sys.write_text("s.toml", suite)?
+        let shown = std.json.encode(arteria.model.Exhibit { question: "Why?", rubric: ["Says why"], answer: "Because." })
+        std.sys.write_text("c.jsonl", entry("why", 1, "Why?", "Because."))?
+        let flags = Regrade { suite: "s.toml", cassette: "c.jsonl", judgements: .Some("j.jsonl"), out: .Some("r.json") }
+        for (reply, grade) in [
+            ("{\"pass\": true, \"reason\": \"it does\"}", "pass why 1/1"),
+            ("{\"pass\": false, \"reason\": \"it does not\"}", "FAIL why 0/1 (0.0%): it does not"),
+            ("{\"pass\": true, \"reason\": it does\"}", "FAIL why 0/1 (0.0%): the judge gave no verdict"),
+            ("PASS: it does", "pass why 1/1"),
+        ] {
+            std.sys.write_text("j.jsonl", entry("why", 1, shown, reply))?
+            provide { std.sys.Stdio.Capture } {
+                assert run(flags) == 0
+                assert std.sys.Stdio.Capture.stdout_text()?.contains(grade)
+            }
+        }
+    }
+}

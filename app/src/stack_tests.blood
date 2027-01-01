@@ -16,7 +16,7 @@ lines = ["Says yes"]
 "#
 
 /// A reply that is both an answer containing "yes" and a pass from the judge.
-const REPLY: str = r#"data: {"choices":[{"delta":{"content":"{\"pass\": true, \"reason\": \"yes\"}"}}]}
+const REPLY: str = r#"data: {"choices":[{"delta":{"content":"PASS: yes"}}]}
 
 data: [DONE]
 

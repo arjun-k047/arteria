@@ -4,9 +4,37 @@ namespace arteria.core
 @derive(std.Json)
 struct Judgement { pass: bool, reason: str }
 
-/// Reads `{"pass": true, "reason": "..."}`, alone or inside one Markdown code fence. Anything else is
+/// Reads `PASS` or `FAIL`, in capitals, then a colon or line break and a reason. Anything else is
 /// `JudgeBroke`, so a muddled reply never counts as a pass.
+///
+/// Older cassettes hold `{"pass": true, "reason": "..."}` instead, alone or inside one Markdown code fence.
+/// That is still read, so they get the same grades.
 pub fn read_judgement(reply: str) -> Verdict {
+    let text = reply.trim()
+    if text.starts_with("{") || text.starts_with("```") { return read_json(reply) }
+    let passed = text.starts_with("PASS")
+    if !passed && !text.starts_with("FAIL") { return .JudgeBroke { raw: reply.clone() } }
+    let rest = text[4..text.len()].clone()
+    let reason = if rest.starts_with(":") { rest[1..rest.len()].trim().clone() } else { rest.trim().clone() }
+    let separated = rest.starts_with(":") || rest.starts_with("\n") || rest.starts_with("\r\n")
+    if !separated || reason.is_empty() || names_verdict(reason) { return .JudgeBroke { raw: reply.clone() } }
+    if passed { .Pass } else { .Fail { note: reason } }
+}
+
+/// True when `text` holds PASS or FAIL as a whole word, which leaves the verdict in doubt.
+priv fn names_verdict(text: str) -> bool {
+    for i in 0..text.len() {
+        if i + 4 > text.len() || !text.is_char_boundary(i) || !text.is_char_boundary(i + 4) { continue }
+        let word = text[i..i + 4]
+        if word != "PASS" && word != "FAIL" { continue }
+        let open = i == 0 || !is_word(text.byte(i - 1))
+        let shut = i + 4 == text.len() || !is_word(text.byte(i + 4))
+        if open && shut { return true }
+    }
+    false
+}
+
+priv fn read_json(reply: str) -> Verdict {
     let parsed: Option<Judgement> = try std.json.decode<Judgement>(unfenced(reply))
     match parsed {
         .Some(j) => if j.pass { .Pass } else { .Fail { note: j.reason.clone() } },
