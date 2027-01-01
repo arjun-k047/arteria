@@ -155,8 +155,7 @@ the summary counts it apart from wrong answers.
   Neither is a pass.
 - An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
   $13,850" passes for 14,600.
-  **Decision, 1 January 2027:** this rule stays for now. Revisit it in Phase 3, when there are real answers
-  to judge it by.
+  **Decision, 1 January 2027:** this rule stays for now. What real answers showed is in the Phase 3 report.
 - Amounts must be exact. `$1.5 million`, `12%`, `-$5` and `p501` are not read as money.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so
@@ -165,8 +164,12 @@ the summary counts it apart from wrong answers.
 ## Running
 
 `arteria run` takes one model and one prompt. It exits 0 when every ask was answered and graded, 1 when
-some were not (run it again to fill the gaps) and 2 when nothing could be asked. Use new cassettes for
+some were not and 2 when nothing could be asked. Use new cassettes for
 each model and prompt.
+
+Running it again asks only what has no saved answer. A judge's reply that was saved but could not be read
+is kept, so that result stays at 1. Each run has its own `--max-calls`, so lower it when continuing. The 35 a
+minute limit is also per run: do not run two at once.
 
 `arteria-handcheck` picks judged answers at random and writes a page to mark by hand. The page holds no
 verdict or model name. Given the marks, it prints how often the person and the judge agree.

@@ -36,8 +36,8 @@ pub struct Run {
 /// Something wrong with the flags or a file, ready to show.
 struct Unusable { detail: str }
 
-/// Answers the exit code: 0 when every ask was answered and graded, 1 when some were not and the run can
-/// be repeated to fill the gaps, and 2 when nothing could be asked.
+/// Answers the exit code: 0 when every ask was answered and graded, 1 when some were not, and 2 when
+/// nothing could be asked. Running again asks only what has no saved answer.
 pub fn run(flags: Run) -> u8 needs {
     std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client
 } {
