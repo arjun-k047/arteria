@@ -5,6 +5,7 @@ const MINUTE_NS: u64 = 60_000_000_000
 
 fn ask_for(case_id: str, run: u64) -> arteria.model.Ask {
     arteria.model.Ask {
+        role: arteria.model.Role.Answer,
         model: "m",
         prompt_id: "v1",
         instructions: "",
@@ -130,14 +131,14 @@ test "a refused key is not tried again" {
 test "a recording replays as the same answers" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
         let live: Vec<str> = []
-        provide { Slow(std.time.millis(250)), Record("run.jsonl") } {
+        provide { Slow(std.time.millis(250)), Record("run.jsonl", "judge.jsonl") } {
             for run in 1..4u64 { for id in ["a", "b"] { live.push(arteria.model.Model.ask(ask_for(id, run))?.text.clone()) } }
         }
         let .Ok(tape) = arteria.model.parse_cassette(std.sys.Fs.read_text("run.jsonl")?) else { fail std.Malformed { at: 0 } }
         assert tape.entries.len() == 6
         assert tape.entries[0].latency_ms == 250
         let replayed: Vec<str> = []
-        provide { arteria.model.Model.Replay(move tape) } {
+        provide { arteria.model.Model.Replay(move tape, arteria.model.Cassette { entries: [] }) } {
             for run in 1..4u64 { for id in ["a", "b"] { replayed.push(arteria.model.Model.ask(ask_for(id, run))?.text.clone()) } }
         }
         assert replayed == live
@@ -145,29 +146,61 @@ test "a recording replays as the same answers" {
 }
 
 test "a failed ask is not recorded" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, arteria.model.Model.Script([]), Record("run.jsonl") } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, arteria.model.Model.Script([]), Record("run.jsonl", "judge.jsonl") } {
         assert (try arteria.model.Model.ask(ask_for("a", 1))) is .Err(.NoAnswer { .. })
         assert !std.sys.Fs.exists("run.jsonl")?
     }
 }
 
 test "an answer that cannot be saved is an error" {
-    provide { std.sys.Fs.Empty, std.sys.Clock.Test, Slow(std.time.millis(1)), Record("run.jsonl") } {
+    provide { std.sys.Fs.Empty, std.sys.Clock.Test, Slow(std.time.millis(1)), Record("run.jsonl", "judge.jsonl") } {
         assert (try arteria.model.Model.ask(ask_for("a", 1))) is .Err(.NotRecorded { .. })
     }
 }
 
 test "a stopped run continues without asking twice" {
     provide { std.sys.MemFs, std.sys.Clock.Test } {
-        provide { Slow(std.time.millis(1)), Record("run.jsonl") } {
+        provide { Slow(std.time.millis(1)), Record("run.jsonl", "judge.jsonl") } {
             let _ = arteria.model.Model.ask(ask_for("a", 1))?
         }
         let .Ok(tape) = arteria.model.parse_cassette(std.sys.Fs.read_text("run.jsonl")?) else { fail std.Malformed { at: 0 } }
-        provide { Slow(std.time.millis(1)), Record("run.jsonl"), arteria.model.Model.Cache(move tape) } {
+        provide { Slow(std.time.millis(1)), Record("run.jsonl", "judge.jsonl"), arteria.model.Model.Cache(move tape, arteria.model.Cassette { entries: [] }) } {
             let _ = arteria.model.Model.ask(ask_for("a", 1))?
             let _ = arteria.model.Model.ask(ask_for("a", 2))?
         }
         let .Ok(whole) = arteria.model.parse_cassette(std.sys.Fs.read_text("run.jsonl")?) else { fail std.Malformed { at: 0 } }
         assert whole.entries.len() == 2
     }
+}
+
+test "the judge's replies go to their own cassette" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Slow(std.time.millis(1)), Record("run.jsonl", "judge.jsonl") } {
+        let _ = arteria.model.Model.ask(arteria.model.Ask { role: arteria.model.Role.Judge, ..ask_for("a", 1) })?
+        assert !std.sys.Fs.exists("run.jsonl")?
+        assert open_tape("judge.jsonl")?.entries.len() == 1
+    }
+}
+
+test "opening a cassette creates it, and refuses a broken one" {
+    provide { std.sys.MemFs } {
+        assert open_tape("new.jsonl")?.entries.is_empty()
+        assert std.sys.Fs.exists("new.jsonl")?
+        std.sys.write_text("cut.jsonl", "{\"case_id\":\"a\"")?
+        let refused = try { let _ = open_tape("cut.jsonl")?; "opened" } catch {
+            BadTape { detail } => detail
+            std.sys.IoError { .. } => "io"
+        }
+        assert refused.starts_with("cut.jsonl: line 1: is not a saved answer")
+    }
+}
+
+test "calls stop at the limit, repeats included" {
+    let log = std.sync.Shared.new_mutex<Vec<u64>>([])
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Busy(log, 2, 429), Budget(4), Retry(1) } {
+        let _ = arteria.model.Model.ask(ask_for("a", 1))?
+        let _ = arteria.model.Model.ask(ask_for("b", 1))?
+        assert (try arteria.model.Model.ask(ask_for("c", 1))) == Result.Err(arteria.model.ModelError.Broken { detail: "the limit of 4 calls is used up" })
+    }
+    assert read(log).len() == 4
 }

@@ -1,7 +1,7 @@
 #!/bin/sh
 # Fails when grading code could reach the host:
 # - a public function in core or model asks its caller for a service, or is missing from the purity test
-# - a public function in runner asks for anything but the model and tasks
+# - a public function in runner asks for anything but the model, the judge and tasks
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -35,10 +35,10 @@ sigs=$(signatures runner)
 needs=$(echo "$sigs" | grep -o 'needs {[^}]*}' | sed 's/needs {//; s/}//' | tr ',' '\n' | tr -d ' ' | sort -u)
 for service in $needs; do
     case "$service" in
-        arteria.model.Model | std.tasks.Tasks) ;;
+        arteria.model.Model | arteria.model.Judge | std.tasks.Tasks) ;;
         *) complain "a runner function needs $service" ;;
     esac
 done
 
-[ "$status" -eq 0 ] && echo "ok: $covered pure functions covered, runner needs only the model and tasks"
+[ "$status" -eq 0 ] && echo "ok: $covered pure functions covered, runner needs only the model, the judge and tasks"
 exit "$status"

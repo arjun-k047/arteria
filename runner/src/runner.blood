@@ -18,7 +18,7 @@ pub struct Setup {
 ///
 /// The results are in suite order, whatever order the answers arrive in.
 pub fn run_suite(suite: arteria.core.Suite, setup: Setup) -> arteria.core.Results needs {
-    arteria.model.Model, std.tasks.Tasks
+    arteria.model.Model, arteria.model.Judge, std.tasks.Tasks
 } requires setup.workers > 0 {
     let runs: u64 = setup.runs
     let verdicts = std.tasks.for_n_bounded(suite.cases.len() * runs, setup.workers) { i =>
@@ -35,9 +35,10 @@ pub fn run_suite(suite: arteria.core.Suite, setup: Setup) -> arteria.core.Result
 }
 
 priv fn grade(c: arteria.core.Case, run: u64, setup: Setup) -> arteria.core.Verdict needs {
-    arteria.model.Model, std.tasks.Tasks
+    arteria.model.Model, arteria.model.Judge, std.tasks.Tasks
 } {
     let q = arteria.model.Ask {
+        role: arteria.model.Role.Answer,
         model: setup.model.clone(),
         prompt_id: setup.prompt_id.clone(),
         instructions: setup.instructions.clone(),
@@ -49,7 +50,34 @@ priv fn grade(c: arteria.core.Case, run: u64, setup: Setup) -> arteria.core.Verd
         std.tasks.Timeout => { return .NoAnswer { why: "timed out" } }
     }
     match outcome {
-        .Ok(answer) => arteria.core.score(c.check, answer.text),
+        .Ok(answer) => match c.check {
+            .Rubric { lines, must_cite } => judge(c, lines, must_cite, run, answer.text, setup.timeout),
+            _ => arteria.core.score(c.check, answer.text),
+        },
         .Err(e) => .NoAnswer { why: e.describe() },
+    }
+}
+
+/// A missing source fails the answer without asking the judge. A judge that gives no reply is
+/// `JudgeBroke`, because there was an answer to grade.
+priv fn judge(c: arteria.core.Case, lines: Vec<str>, must_cite: Vec<str>, run: u64, answer: str, timeout: std.time.Duration) -> arteria.core.Verdict needs {
+    arteria.model.Judge, std.tasks.Tasks
+} {
+    if arteria.core.missing_source(must_cite, answer) is .Some(source) {
+        return .Fail { note: "missing citation $source" }
+    }
+    let review = arteria.model.Review {
+        case_id: c.id.clone(),
+        run,
+        question: c.question.clone(),
+        answer: answer.clone(),
+        rubric: lines.clone(),
+    }
+    let outcome = try { with_timeout(timeout) { try arteria.model.Judge.review(review) } } catch {
+        std.tasks.Timeout => { return .JudgeBroke { raw: "no reply: timed out" } }
+    }
+    match outcome {
+        .Ok(reply) => arteria.core.read_judgement(reply),
+        .Err(e) => .JudgeBroke { raw: "no reply: ${e.describe()}" },
     }
 }

@@ -4,6 +4,7 @@ const PATH: str = "/v1/chat/completions"
 
 fn ok_ask() -> arteria.model.Ask {
     arteria.model.Ask {
+        role: arteria.model.Role.Answer,
         model: "nvidia/test",
         prompt_id: "none",
         instructions: "",
@@ -38,7 +39,7 @@ test "asks NVIDIA over HTTPS with the key and temperature 0" {
         assert sent[0].method == http.Method.Post
         assert sent[0].headers.get("authorization") == Option.Some("Bearer test-key")
         let .Json { data } = sent[0].body else { fail std.Malformed { at: 0 } }
-        assert data == "{\"model\":\"nvidia/test\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word ok\"}],\"temperature\":0,\"stream\":true}"
+        assert data == "{\"model\":\"nvidia/test\",\"messages\":[{\"role\":\"user\",\"content\":\"Reply with the word ok\"}],\"temperature\":0,\"max_tokens\":8192,\"stream\":true}"
         assert http.ClientStubCtrl.open_body_count() == 0
     }
 }
@@ -63,7 +64,7 @@ test "an error status is reported and its body is dropped" {
 test "a stream that stops before the end marker is not an answer" {
     provide { http.Client.Stub(http.ClientStubConfig.empty()), Nim } {
         http.ClientStubCtrl.on_post(PATH, 200, STREAM.replace("data: [DONE]", ""))
-        assert (try arteria.model.Model.ask(ok_ask())) is .Err(.Broken { .. })
+        assert (try arteria.model.Model.ask(ok_ask())) is .Err(.Dropped { .. })
         assert http.ClientStubCtrl.open_body_count() == 0
     }
 }
@@ -74,5 +75,23 @@ test "instructions are sent first, as the system message" {
         let _ = arteria.model.Model.ask(arteria.model.Ask { instructions: "Be brief", ..ok_ask() })?
         let .Json { data } = http.ClientStubCtrl.requests()[0].body else { fail std.Malformed { at: 0 } }
         assert data.contains("\"messages\":[{\"role\":\"system\",\"content\":\"Be brief\"},{\"role\":\"user\",\"content\":\"Reply with the word ok\"}]")
+    }
+}
+
+test "a cut-off answer is an error, not a short answer" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), Nim } {
+        http.ClientStubCtrl.on_post(PATH, 200, STREAM.replace("\"finish_reason\":\"stop\"", "\"finish_reason\":\"length\""))
+        assert (try arteria.model.Model.ask(ok_ask())) is .Err(.Broken { .. })
+        assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "only a lost connection is worth another try" {
+    for kind in [
+        http.RequestError.Connect { detail: "x" }, http.RequestError.Transport { detail: "x" },
+        http.RequestError.BodyRead { detail: "x" }, http.RequestError.Timeout { phase: http.TimeoutPhase.Idle },
+    ] { assert request_failure(kind).is_transient() }
+    for kind in [http.RequestError.Insecure, http.RequestError.Cancelled, http.RequestError.InvalidUrl { detail: "x" }] {
+        assert !request_failure(kind).is_transient()
     }
 }

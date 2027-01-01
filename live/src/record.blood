@@ -12,11 +12,11 @@ priv fn release_lock(move lock: std.sync.Shared<std.sync.Mutex<u64>>) {
     std.sync.Shared.release_mutex(move lock)
 }
 
-/// Passes each ask on, then appends the answer to the cassette at `path`.
+/// Passes each ask on, then appends the answer to the cassette for its role.
 ///
 /// Provide it right after the model it records, before [[Limit]] and [[Retry]], so the latency it saves
 /// is the model's alone.
-pub layer Record(path: str): arteria.model.Model needs { arteria.model.Model, std.sys.Fs, std.sys.Clock } {
+pub layer Record(answers: str, judgements: str): arteria.model.Model needs { arteria.model.Model, std.sys.Fs, std.sys.Clock } {
     let lock: std.sync.Shared<std.sync.Mutex<u64>> = new_lock()
     defer release_lock(move lock)
 
@@ -25,6 +25,10 @@ pub layer Record(path: str): arteria.model.Model needs { arteria.model.Model, st
         let answer = arteria.model.Model.ask(q)?
         let took = (std.sys.Clock.now() - start) / NS_PER_MS
         let line = arteria.model.Entry.new(q, answer, took).to_line()
+        let path: str = match q.role {
+            .Answer => answers.clone(),
+            .Judge => judgements.clone(),
+        }
         try {
             std.sync.Shared.with_mutex(lock) { mut _ => append(path, line)? }
         } catch {
@@ -40,4 +44,22 @@ priv fn append(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoErro
     let fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
     defer std.sys.Fs.close_quiet(move fd)
     std.sys.Fs.write_all(fd, text)?
+}
+
+/// Something wrong with a cassette file, ready to show.
+pub struct BadTape { pub detail: str }
+
+/// Reads the cassette at `path` so that a run can continue it. Creates a missing file, which also shows
+/// that answers can be saved there before any are paid for.
+pub fn open_tape(path: str) -> arteria.model.Cassette needs { std.sys.Fs } fails { BadTape, std.sys.IoError } {
+    append(path, "")?
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail BadTape { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+    if text.is_empty() { return arteria.model.Cassette { entries: [] } }
+    match move arteria.model.parse_cassette(text) {
+        .Ok(tape) => tape,
+        .Err(e) => { fail BadTape { detail: "$path: line ${e.line}: ${e.problem}" } }
+    }
 }

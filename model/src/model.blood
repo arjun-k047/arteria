@@ -1,9 +1,14 @@
 /// A language model as a service. Every way of answering is a layer.
 namespace arteria.model
 
+/// What an ask is for. Each has its own cassette.
+@derive(std.Json, std.Eq, std.Show, Copy)
+pub enum Role { Answer, Judge }
+
 /// One question for one model, and where it belongs in a run.
 @derive(std.Json, std.Eq, std.Show)
 pub struct Ask {
+    pub role: Role,
     pub model: str,
     /// Names the instructions and changes when they do. See [[prompt_id]].
     pub prompt_id: str,
@@ -28,7 +33,9 @@ pub enum ModelError {
     Stale { detail: str },
     /// The provider replied with an error status.
     Refused { status: u16 },
-    /// The request or its reply did not get through.
+    /// The connection failed or stopped before the whole reply arrived.
+    Dropped { detail: str },
+    /// The request cannot work, or its reply makes no sense.
     Broken { detail: str },
     /// The answer arrived but could not be saved.
     NotRecorded { detail: str },
@@ -40,15 +47,18 @@ pub fn ModelError.describe(e: ModelError) -> str {
         .NoAnswer { case_id, run } => "none saved for case $case_id, run $run",
         .Stale { detail } => detail.clone(),
         .Refused { status } => "the provider replied with status $status",
+        .Dropped { detail } => detail.clone(),
         .Broken { detail } => detail.clone(),
         .NotRecorded { detail } => "the answer was not saved: $detail",
     }
 }
 
-/// True when the same ask may work a little later: the provider was busy or failed on its side.
+/// True when the same ask may work a little later: the provider was busy or failed on its
+/// side, or the connection dropped.
 pub fn ModelError.is_transient(e: ModelError) -> bool {
     match e {
         .Refused { status } => status == 429 || (status >= 500 && status <= 599),
+        .Dropped { .. } => true,
         _ => false,
     }
 }
@@ -78,18 +88,25 @@ pub layer Model.Script(move lines: Vec<Line>): Model {
     }
 }
 
-/// Answers from a cassette only.
-pub layer Model.Replay(move tape: Cassette): Model {
-    fn ask(q: Ask) -> Answer fails { ModelError } {
-        tape.find(q)?
+priv fn find_saved(answers: Cassette, judgements: Cassette, q: Ask) -> Result<Answer, ModelError> {
+    match q.role {
+        .Answer => answers.find(q),
+        .Judge => judgements.find(q),
     }
 }
 
-/// Answers from a cassette where it can and passes the other asks on, so a stopped run can continue.
-/// A cassette from another model, prompt or question is refused, not mixed in.
-pub layer Model.Cache(move tape: Cassette): Model needs { Model } {
+/// Answers from cassettes only: one for answers, one for the judge's replies.
+pub layer Model.Replay(move answers: Cassette, move judgements: Cassette): Model {
     fn ask(q: Ask) -> Answer fails { ModelError } {
-        let found = tape.find(q)
+        find_saved(answers, judgements, q)?
+    }
+}
+
+/// Answers from the cassettes where it can and passes the other asks on, so a stopped run can continue.
+/// A cassette from another model, prompt or question is refused, not mixed in.
+pub layer Model.Cache(move answers: Cassette, move judgements: Cassette): Model needs { Model } {
+    fn ask(q: Ask) -> Answer fails { ModelError } {
+        let found = find_saved(answers, judgements, q)
         if found is .Err(.NoAnswer { .. }) { return Model.ask(q)? }
         found?
     }

@@ -12,8 +12,8 @@ priv fn backoff() -> schedule.Schedule {
     }
 }
 
-/// Repeats an ask the provider refused with 429 or a 5xx status, waiting longer each time. Other
-/// failures, and the last of too many, go to the caller.
+/// Repeats an ask the provider refused with 429 or a 5xx status, or that lost its connection, waiting
+/// longer each time. Other failures, and the last of too many, go to the caller.
 ///
 /// Provide it after [[Limit]], so that repeats count towards the limit too. `seed` picks the jitter.
 pub layer Retry(seed: u64): arteria.model.Model needs { arteria.model.Model, std.sys.Clock } {

@@ -18,6 +18,7 @@ pub fn ping(flags: Ping) -> u8 needs { std.sys.Fs, std.sys.Stdio, http.Client } 
         return 1
     }
     let question = arteria.model.Ask {
+        role: arteria.model.Role.Answer,
         model: flags.model.clone(),
         prompt_id: "ping",
         instructions: "",

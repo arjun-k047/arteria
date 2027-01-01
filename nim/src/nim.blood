@@ -9,17 +9,20 @@ pub const CHAT_URL: str = "https://integrate.api.nvidia.com/v1/chat/completions"
 
 const READ_BYTES: u64 = 16_384
 
+/// Room for a long answer and the reasoning before it.
+const MAX_TOKENS: u64 = 8192
+
 @derive(std.Json)
 struct Message { role: str, content: str }
 
 @derive(std.Json)
-struct ChatRequest { model: str, messages: Vec<Message>, temperature: u64, stream: bool }
+struct ChatRequest { model: str, messages: Vec<Message>, temperature: u64, max_tokens: u64, stream: bool }
 
 @derive(std.Json)
 struct Delta { content: Option<str> = .None }
 
 @derive(std.Json)
-struct Choice { delta: Delta }
+struct Choice { delta: Delta, finish_reason: Option<str> = .None }
 
 @derive(std.Json)
 struct Chunk { choices: Vec<Choice> }
@@ -27,7 +30,7 @@ struct Chunk { choices: Vec<Choice> }
 pub layer Nim: arteria.model.Model needs { http.Client } {
     fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
         try { chat(q)? } catch {
-            http.ClientError.Request { kind, .. } => { fail broken("request failed: $kind") }
+            http.ClientError.Request { kind, .. } => { fail request_failure(kind) }
             http.ClientError.Response { kind, .. } => { fail broken("reply failed: $kind") }
             http.BadReply { .. } => { fail broken("the reply is not an event stream") }
             std.json.Bad { .. } => { fail broken("a reply chunk is not the expected JSON") }
@@ -38,6 +41,15 @@ pub layer Nim: arteria.model.Model needs { http.Client } {
 
 priv fn broken(detail: str) -> arteria.model.ModelError {
     arteria.model.ModelError.Broken { detail: detail.clone() }
+}
+
+/// Tells a lost connection, which is worth another try, from a request that can never work.
+priv fn request_failure(kind: http.RequestError) -> arteria.model.ModelError {
+    match kind {
+        .Connect { .. } | .Dns { .. } | .Timeout { .. } | .Transport { .. } | .BodyRead { .. } =>
+            .Dropped { detail: "connection lost: $kind" },
+        _ => broken("request failed: $kind"),
+    }
 }
 
 /// The instructions go first, as the system message, when there are any.
@@ -54,6 +66,7 @@ priv fn chat_request(q: arteria.model.Ask) -> http.ClientRequest {
             model: q.model.clone(),
             messages: messages(q),
             temperature: 0,
+            max_tokens: MAX_TOKENS,
             stream: true,
         })
         .with_timeout(http.ClientTimeout.streaming())
@@ -74,8 +87,11 @@ priv fn chat(q: arteria.model.Ask) -> arteria.model.Answer needs { http.Client }
             if event.data == "[DONE]" { return arteria.model.Answer { text } }
             for choice in std.json.decode<Chunk>(event.data)?.choices {
                 if choice.delta.content is .Some(piece) { text.push(piece) }
+                if choice.finish_reason is .Some(why) {
+                    if why == "length" { fail broken("the answer was cut off at $MAX_TOKENS tokens") }
+                }
             }
         }
-        if chunk.done { fail broken("the stream ended early") }
+        if chunk.done { fail arteria.model.ModelError.Dropped { detail: "the stream ended early" } }
     }
 }

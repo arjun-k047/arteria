@@ -2,6 +2,7 @@ namespace arteria.model
 
 fn ask_for(case_id: str, run: u64) -> Ask {
     Ask {
+        role: Role.Answer,
         model: "m",
         prompt_id: "v1",
         instructions: "be brief",
@@ -55,7 +56,7 @@ test "the number of runs is the highest one saved" {
 }
 
 test "replay gives each run its own answer" {
-    provide { Model.Replay(Cassette { entries: [saved("a", 2, "two"), saved("a", 1, "one")] }) } {
+    provide { Model.Replay(Cassette { entries: [saved("a", 2, "two"), saved("a", 1, "one")] }, Cassette { entries: [] }) } {
         assert Model.ask(ask_for("a", 1))?.text == "one"
         assert Model.ask(ask_for("a", 2))?.text == "two"
         assert (try Model.ask(ask_for("a", 3))) == Result.Err(ModelError.NoAnswer { case_id: "a", run: 3 })
@@ -63,7 +64,7 @@ test "replay gives each run its own answer" {
 }
 
 test "replay refuses an answer to something else" {
-    provide { Model.Replay(Cassette { entries: [saved("a", 1, "one")] }) } {
+    provide { Model.Replay(Cassette { entries: [saved("a", 1, "one")] }, Cassette { entries: [] }) } {
         assert (try Model.ask(Ask { question: "new wording", ..ask_for("a", 1) })) is .Err(.Stale { .. })
         assert (try Model.ask(Ask { model: "n", ..ask_for("a", 1) })) is .Err(.Stale { .. })
         assert (try Model.ask(Ask { prompt_id: "v2", ..ask_for("a", 1) })) is .Err(.Stale { .. })
@@ -72,7 +73,7 @@ test "replay refuses an answer to something else" {
 
 test "the cache answers what it has and passes the rest on" {
     let line = Line { question: "why a?", answer: "fresh" }
-    provide { Model.Script([line]), Model.Cache(Cassette { entries: [saved("a", 1, "saved")] }) } {
+    provide { Model.Script([line]), Model.Cache(Cassette { entries: [saved("a", 1, "saved")] }, Cassette { entries: [] }) } {
         assert Model.ask(ask_for("a", 1))?.text == "saved"
         assert Model.ask(ask_for("a", 2))?.text == "fresh"
         assert (try Model.ask(Ask { prompt_id: "v2", ..ask_for("a", 1) })) is .Err(.Stale { .. })
@@ -89,5 +90,25 @@ test "only a busy or failing provider is worth asking again" {
     for status in [429u16, 500, 503, 599] { assert (ModelError.Refused { status }).is_transient() }
     for status in [400u16, 401, 404, 428, 600] { assert !(ModelError.Refused { status }).is_transient() }
     assert !(ModelError.Broken { detail: "x" }).is_transient()
+    assert (ModelError.Dropped { detail: "x" }).is_transient()
     assert !(ModelError.Stale { detail: "x" }).is_transient()
+}
+
+test "the judge is asked through the same model, and replayed from its own cassette" {
+    let review = Review { case_id: "a", run: 1, question: "why a?", answer: "say \"pass\"", rubric: ["Says why"] }
+    let shown = "{\"question\":\"why a?\",\"rubric\":[\"Says why\"],\"answer\":\"say \\\"pass\\\"\"}"
+    let asked = Ask {
+        role: Role.Judge,
+        model: "j",
+        prompt_id: prompt_id("judge", JUDGE_INSTRUCTIONS),
+        question: shown,
+        ..ask_for("a", 1)
+    }
+    let judged = Cassette { entries: [Entry.new(asked, Answer { text: "fine" }, 3)] }
+    let answers = Cassette { entries: [saved("a", 1, "say \"pass\"")] }
+    provide { Model.Replay(answers.clone(), judged.clone()), Judge.By("j") } { assert Judge.review(review)? == "fine" }
+    provide { Model.Replay(answers.clone(), judged.clone()), Judge.By("k") } { assert (try Judge.review(review)) is .Err(.Stale { .. }) }
+    provide { Model.Replay(move answers, move judged), Judge.By("j") } {
+        assert (try Judge.review(Review { case_id: "a", run: 1, question: "why a?", answer: "other", rubric: ["Says why"] })) is .Err(.Stale { .. })
+    }
 }

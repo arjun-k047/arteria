@@ -1,7 +1,7 @@
 namespace arteria.runner
 
 fn contains(id: str, text: str) -> arteria.core.Case {
-    arteria.core.Case { id: id.clone(), question: id.clone(), check: arteria.core.Check.Contains { text: text.clone() } }
+    arteria.core.Case { id: id.clone(), question: id.clone(), source: .None, check: arteria.core.Check.Contains { text: text.clone() } }
 }
 
 fn setup(runs: u64) -> Setup {
@@ -44,7 +44,7 @@ layer Crowd(log: std.sync.Shared<std.sync.Mutex<(u64, u64)>>): arteria.model.Mod
 }
 
 test "results keep suite order and every run's verdict" {
-    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody, arteria.model.Judge.Absent } {
         let suite = arteria.core.Suite { name: "s", cases: [contains("steady", "yes"), contains("flaky", "yes")] }
         let r = run_suite(suite, setup(3))
         assert r.suite == "s"
@@ -58,7 +58,7 @@ test "results keep suite order and every run's verdict" {
 }
 
 test "a silent model is reported, and the rest of the run goes on" {
-    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody, arteria.model.Judge.Absent } {
         let suite = arteria.core.Suite { name: "s", cases: [contains("silent", "yes"), contains("steady", "yes")] }
         let r = run_suite(suite, setup(2))
         assert r.cases[0].verdicts == [.NoAnswer { why: "timed out" }, .NoAnswer { why: "timed out" }]
@@ -68,7 +68,7 @@ test "a silent model is reported, and the rest of the run goes on" {
 }
 
 test "a failed ask is never a pass and says why" {
-    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody, arteria.model.Judge.Absent } {
         let r = run_suite(arteria.core.Suite { name: "s", cases: [contains("busy", "yes")] }, setup(1))
         assert r.cases[0].verdicts == [.NoAnswer { why: "the provider replied with status 429" }]
     }
@@ -77,7 +77,7 @@ test "a failed ask is never a pass and says why" {
 test "no more asks run at once than there are workers" {
     let log = std.sync.Shared.new_mutex<(u64, u64)>((0, 0))
     defer std.sync.Shared.release_mutex(move log)
-    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Crowd(log) } {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Crowd(log), arteria.model.Judge.Absent } {
         let suite = arteria.core.Suite { name: "s", cases: [contains("c$i", "yes") for i in 0..10u64] }
         let r = run_suite(suite, setup(3))
         assert arteria.core.summarize(r).stable == 10
@@ -86,4 +86,44 @@ test "no more asks run at once than there are workers" {
     let most: u64 = 0
     std.sync.Shared.with_mutex(log) { mut n => most = n.1 }
     assert most == 4
+}
+
+/// Replies to a review by case: a pass, a fail, nonsense, an error, or nothing at all.
+layer Bench: arteria.model.Judge needs { std.tasks.Tasks } {
+    fn review(r: arteria.model.Review) -> str fails { arteria.model.ModelError } {
+        if r.case_id == "down" { fail arteria.model.ModelError.Refused { status: 500 } }
+        if r.case_id == "mute" {
+            try { std.tasks.sleep(std.time.seconds(86_400))? } catch {
+                std.tasks.Cancelled => { fail arteria.model.ModelError.Broken { detail: "cancelled" } }
+            }
+        }
+        if r.case_id == "good" { return "{\"pass\": true, \"reason\": \"${r.answer}\"}" }
+        if r.case_id == "bad" { return "{\"pass\": false, \"reason\": \"${r.rubric[0]}\"}" }
+        "looks fine to me"
+    }
+}
+
+fn rubric(id: str, must_cite: Vec<str>) -> arteria.core.Case {
+    arteria.core.Case {
+        id: id.clone(),
+        question: id.clone(),
+        source: .None,
+        check: arteria.core.Check.Rubric { lines: ["Says yes"], must_cite: must_cite.clone() },
+    }
+}
+
+test "only a clear pass from the judge is a pass" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody, Bench } {
+        let suite = arteria.core.Suite {
+            name: "s",
+            cases: [rubric("good", []), rubric("bad", []), rubric("vague", []), rubric("down", []), rubric("mute", []), rubric("good-uncited", ["p501"])],
+        }
+        let r = run_suite(suite, setup(1))
+        assert r.cases[0].verdicts == [.Pass]
+        assert r.cases[1].verdicts == [.Fail { note: "Says yes" }]
+        assert r.cases[2].verdicts == [.JudgeBroke { raw: "looks fine to me" }]
+        assert r.cases[3].verdicts == [.JudgeBroke { raw: "no reply: the provider replied with status 500" }]
+        assert r.cases[4].verdicts == [.JudgeBroke { raw: "no reply: timed out" }]
+        assert r.cases[5].verdicts == [.Fail { note: "missing citation p501" }]
+    }
 }
