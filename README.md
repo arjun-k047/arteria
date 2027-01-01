@@ -31,7 +31,7 @@ this suite. [results/tax/report.md](results/tax/report.md) has every case.
 - CI grades old answers. It catches a worse grader, suite or set of recordings, not a model that has changed
   since.
 - A case counts as passing only when every run passed, so a case that gets worse without ever having passed
-  every time is not reported as a regression.
+  every time is not called a regression. The check still fails, because the report changes.
 
 ## How it uses Blood
 
