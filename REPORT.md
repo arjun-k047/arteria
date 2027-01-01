@@ -1,7 +1,7 @@
 # Phase 0 report
 
 Blood 0.0.29 is pinned. Every Blood feature the design relies on works, with one limit on `caps`
-(below). 25 tests pass. **Not done:** the real call with the NVIDIA key.
+(below). 25 tests pass, and the real call to NVIDIA was answered.
 
 ## Installer
 
@@ -47,8 +47,16 @@ caller supply it. `core/src/purity_tests.blood` closes that gap for the grading 
 ## HTTPS
 
 Native HTTPS works with `http.Client.Live` and `tls.awslc`. With a made-up key, NVIDIA answered 401,
-the same as curl. The curl fallback was not needed. A streamed answer from the real server is still
-unproven until the call with the real key.
+the same as curl. The curl fallback was not needed.
+
+One call with the real key, to `nvidia/nemotron-3.5-lightning-30b-a3b` asking "Reply with the word ok",
+streamed back in 2.9 seconds and printed:
+
+```
+200 ok
+```
+
+A reply that stays silent for over 60 seconds has not been tried.
 
 ## Next: Phase 1
 
