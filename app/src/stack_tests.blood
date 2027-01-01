@@ -1,65 +1,123 @@
 namespace arteria
 
-fn reply(text: str) -> str {
-    "data: {\"choices\":[{\"delta\":{\"content\":\"$text\"}}]}\n\ndata: [DONE]\n\n"
-}
+const CHAT: str = "/v1/chat/completions"
 
-fn two_cases() -> arteria.core.Suite {
-    let check = arteria.core.Check.Contains { text: "yes" }
-    arteria.core.Suite {
-        name: "s",
-        cases: [
-            arteria.core.Case { id: "a", question: "a?", check: check.clone() },
-            arteria.core.Case { id: "b", question: "b?", check: check.clone() },
-        ],
-    }
-}
+const SUITE: str = r#"name = "s"
+[[cases]]
+id = "a"
+question = "a?"
+[cases.check.Contains]
+text = "yes"
+[[cases]]
+id = "b"
+question = "b?"
+[cases.check.Rubric]
+lines = ["Says yes"]
+"#
 
-fn setup() -> arteria.runner.Setup {
-    arteria.runner.Setup {
+/// A reply that is both an answer containing "yes" and a pass from the judge.
+const REPLY: str = r#"data: {"choices":[{"delta":{"content":"{\"pass\": true, \"reason\": \"yes\"}"}}]}
+
+data: [DONE]
+
+"#
+
+fn run_flags(max_calls: u64) -> Run {
+    Run {
+        suite: "s.toml",
         model: "m",
-        prompt_id: arteria.model.prompt_id("v1", "Be brief"),
-        instructions: "Be brief",
-        runs: arteria.core.Runs(2),
-        workers: 1,
-        timeout: std.time.seconds(600),
+        prompt: "prompts/v1.txt",
+        judge: "j",
+        runs: 2,
+        key_file: "key.env",
+        cassette: "a.jsonl",
+        judgements: "j.jsonl",
+        out: "r.json",
+        max_calls,
     }
 }
 
-/// Refuses the first ask as if the provider were busy, and turns the answer to case a, run 1 into "no".
-layer Hiccup(asks: std.sync.Shared<std.sync.Mutex<u64>>): arteria.model.Model needs { arteria.model.Model } {
-    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
-        let first = false
-        std.sync.Shared.with_mutex(asks) { mut n =>
-            first = n == 0
-            n = n + 1
+fn write_inputs() needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("s.toml", SUITE)?
+    std.sys.Fs.create_dir("prompts")?
+    std.sys.write_text("prompts/v1.txt", "Be brief\n")?
+    std.sys.write_text("key.env", "NVIDIA_API_KEY=test-key\n")?
+}
+
+test "a run asks, judges, records and grades, and keeps the key to itself" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        write_inputs()?
+        http.ClientStubCtrl.on_post(CHAT, 200, REPLY)
+        assert run(run_flags(6)) == 0
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+        let shown = std.sys.Stdio.Capture.stdout_text()?
+        assert shown.starts_with("m with prompt v1@")
+        assert shown.contains("s: 2 of 2 cases passed every run, 0 asks unanswered, 0 judgements unreadable\n")
+        assert http.ClientStubCtrl.request_count() == 6
+        for sent in http.ClientStubCtrl.requests() {
+            assert sent.url == "https://integrate.api.nvidia.com/v1/chat/completions"
+            assert sent.headers.get("authorization") == Option.Some("Bearer test-key")
         }
-        if first { fail arteria.model.ModelError.Refused { status: 429 } }
-        let answer = arteria.model.Model.ask(q)?
-        if q.case_id == "a" && q.run == 1 { arteria.model.Answer { text: "no" } } else { answer }
+        let answers = std.sys.Fs.read_text("a.jsonl")?
+        let judged = std.sys.Fs.read_text("j.jsonl")?
+        assert answers.lines().len() == 4
+        assert judged.lines().len() == 2
+        assert !"$answers$judged$shown${std.sys.Fs.read_text("r.json")?}".contains("test-key")
     }
 }
 
-test "a live run records answers that replay to the same results" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
-        let asks = std.sync.Shared.new_mutex<u64>(0)
-        defer std.sync.Shared.release_mutex(move asks)
-        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, reply("yes"))
-        let live = provide { arteria.nim.Nim, Hiccup(asks), arteria.live.Record("run.jsonl"), arteria.live.Limit(35), arteria.live.Retry(1) } {
-            arteria.runner.run_suite(two_cases(), setup())
-        }
-        assert http.ClientStubCtrl.request_count() == 4
-        assert live.cases[0].verdicts[0] is .Fail { .. }
-        assert arteria.core.summarize(live).stable == 1
-
-        let .Ok(tape) = arteria.model.parse_cassette(std.sys.Fs.read_text("run.jsonl")?) else { fail std.Malformed { at: 0 } }
-        let replayed = provide { arteria.model.Model.Replay(tape.clone()) } { arteria.runner.run_suite(two_cases(), setup()) }
-        assert replayed == live
-
-        let resumed = provide { arteria.nim.Nim, Hiccup(asks), arteria.live.Record("run.jsonl"), arteria.live.Limit(35), arteria.live.Retry(1), arteria.model.Model.Cache(move tape) } {
-            arteria.runner.run_suite(two_cases(), setup())
-        }
-        assert resumed == live
-        assert http.ClientStubCtrl.request_count() == 4
+test "a run stopped by the call limit continues without asking twice" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        write_inputs()?
+        http.ClientStubCtrl.on_post(CHAT, 200, REPLY)
+        assert run(run_flags(3)) == 1
+        assert http.ClientStubCtrl.request_count() == 3
+        assert run(run_flags(3)) == 0
+        assert http.ClientStubCtrl.request_count() == 6
+        let results = std.sys.Fs.read_text("r.json")?
+        assert run(run_flags(0)) == 0
+        assert http.ClientStubCtrl.request_count() == 6
+        assert std.sys.Fs.read_text("r.json")? == results
     }
+}
+
+test "a saved run regrades to the same results" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        write_inputs()?
+        http.ClientStubCtrl.on_post(CHAT, 200, REPLY)
+        assert run(run_flags(6)) == 0
+        let .Ok(suite) = arteria.core.parse_suite(SUITE) else { fail std.Malformed { at: 0 } }
+        let .Ok(answers) = arteria.model.parse_cassette(std.sys.Fs.read_text("a.jsonl")?) else { fail std.Malformed { at: 0 } }
+        let .Ok(judged) = arteria.model.parse_cassette(std.sys.Fs.read_text("j.jsonl")?) else { fail std.Malformed { at: 0 } }
+        let setup = arteria.runner.Setup {
+            model: "m",
+            prompt_id: answers.entries[0].prompt_id.clone(),
+            instructions: "",
+            runs: arteria.core.Runs(2),
+            workers: 1,
+            timeout: std.time.seconds(60),
+        }
+        provide { arteria.model.Model.Replay(move answers, move judged), arteria.model.Judge.By("j") } {
+            assert arteria.core.format_results(arteria.runner.run_suite(suite, setup)) == std.sys.Fs.read_text("r.json")?
+        }
+    }
+}
+
+test "nothing is asked when an input is wrong" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        write_inputs()?
+        assert run(Run { runs: 0, ..run_flags(6) }) == 2
+        assert run(Run { suite: "none.toml", ..run_flags(6) }) == 2
+        assert run(Run { cassette: "no-folder/a.jsonl", ..run_flags(6) }) == 2
+        std.sys.write_text("key.env", "OTHER=1\n")?
+        assert run(run_flags(6)) == 2
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}
+
+test "a prompt is named after its file" {
+    assert stem("prompts/v2.txt") == "v2"
+    assert stem("v2.long.txt") == "v2.long"
+    assert stem("plain") == "plain"
+    assert stem(".hidden") == ".hidden"
 }

@@ -1,0 +1,106 @@
+/// `arteria run`: asks a model every question in a suite, saves the answers and grades them.
+namespace arteria
+
+/// Asks a minute, for answers and judge together. NVIDIA's free tier allows 40.
+const PER_MINUTE: u64 = 35
+
+const WORKERS: u64 = 4
+
+/// The longest one ask may take, waiting and repeats included.
+const TIMEOUT_SECONDS: i64 = 600
+
+@derive(cli.Command)
+pub struct Run {
+    @cli.Command(help: "Suite file")
+    suite: str,
+    @cli.Command(help: "Model to test")
+    model: str,
+    @cli.Command(help: "File with the instructions sent before each question")
+    prompt: str,
+    @cli.Command(help: "Model that grades rubric cases")
+    judge: str,
+    @cli.Command(help: "Times to ask each case, 1 to 20", default: "3")
+    runs: u64,
+    @cli.Command(help: "File with a line NVIDIA_API_KEY=...")
+    key_file: str,
+    @cli.Command(help: "Where to save answers. A run that was stopped continues from here")
+    cassette: str,
+    @cli.Command(help: "Where to save the judge's replies")
+    judgements: str,
+    @cli.Command(help: "Where to write results for arteria-compare")
+    out: str,
+    @cli.Command(help: "Stop calling the provider after this many calls")
+    max_calls: u64,
+}
+
+/// Something wrong with the flags or a file, ready to show.
+struct Unusable { detail: str }
+
+/// Answers the exit code: 0 when every ask was answered and graded, 1 when some were not and the run can
+/// be repeated to fill the gaps, and 2 when nothing could be asked.
+pub fn run(flags: Run) -> u8 needs {
+    std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client
+} {
+    try { run_live(flags)? } catch {
+        Unusable { detail } | arteria.live.BadTape { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+        std.Malformed { .. } => {
+            std.sys.Stdio.eprintln("arteria: an input file is not UTF-8")
+            2
+        }
+    }
+}
+
+priv fn run_live(flags: Run) -> u8 needs {
+    std.sys.Fs, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks, http.Client
+} fails { Unusable, arteria.live.BadTape, std.sys.IoError, std.Malformed } {
+    let .Some(runs) = arteria.core.Runs.check(flags.runs) else { fail Unusable { detail: "--runs must be 1 to 20" } }
+    let suite = match move arteria.core.parse_suite(std.sys.Fs.read_text(flags.suite)?) {
+        .Ok(suite) => suite,
+        .Err(e) => { fail Unusable { detail: "${flags.suite}: ${e.describe()}" } }
+    }
+    let instructions = std.sys.Fs.read_text(flags.prompt)?.trim().clone()
+    let .Some(key) = find_key(std.sys.Fs.read_text(flags.key_file)?) else {
+        fail Unusable { detail: "no $KEY_NAME in the key file" }
+    }
+    let answers = arteria.live.open_tape(flags.cassette)?
+    let judgements = arteria.live.open_tape(flags.judgements)?
+    let setup = arteria.runner.Setup {
+        model: flags.model.clone(),
+        prompt_id: arteria.model.prompt_id(stem(flags.prompt), instructions),
+        instructions,
+        runs,
+        workers: WORKERS,
+        timeout: std.time.seconds(TIMEOUT_SECONDS),
+    }
+    let seed = std.sys.Clock.now()
+    let results = provide {
+        http.Client.Bearer(move key),
+        arteria.nim.Nim,
+        arteria.live.Budget(flags.max_calls),
+        arteria.live.Record(flags.cassette, flags.judgements),
+        arteria.live.Limit(PER_MINUTE),
+        arteria.live.Retry(seed),
+        arteria.model.Model.Cache(move answers, move judgements),
+        arteria.model.Judge.By(flags.judge),
+    } { arteria.runner.run_suite(suite, setup) }
+    std.sys.write_text(flags.out, arteria.core.format_results(results))?
+    std.sys.Stdio.write_out("${setup.model} with prompt ${setup.prompt_id}\n${arteria.core.format_summary(results)}")?
+    let s = arteria.core.summarize(results)
+    if s.unanswered + s.broken_judgements == 0 { 0 } else { 1 }
+}
+
+/// The file name without its folder and last extension.
+priv fn stem(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
+    name[0..end].clone()
+}
