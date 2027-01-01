@@ -1,0 +1,75 @@
+namespace arteria.core
+
+/// A suite holding one case with this check.
+fn suite_with(check: str) -> str {
+    "name = \"tax\"\n[[cases]]\nid = \"a\"\nquestion = \"q?\"\n$check\n"
+}
+
+fn only_check(check: str) -> Result<Check, BadSuite> {
+    match parse_suite(suite_with(check)) {
+        .Ok(suite) => .Ok(suite.cases[0].check.clone()),
+        .Err(e) => .Err(e.clone()),
+    }
+}
+
+/// How loading refuses case `a`.
+fn refused(check: str) -> (str, str) {
+    match only_check(check) {
+        .Err(.Case { id, field, .. }) => (id.clone(), field.clone()),
+        .Err(other) => ("other", "$other"),
+        .Ok(_) => ("accepted", ""),
+    }
+}
+
+test "every check kind loads from TOML" {
+    assert only_check("[cases.check.Number]\nexpected_cents = 1460000\nmust_cite = [\"p501\"]")
+        == Result.Ok(Check.Number { expected_cents: 1_460_000, must_cite: ["p501"] })
+    assert only_check("[cases.check.Number]\nexpected_cents = 5")
+        == Result.Ok(Check.Number { expected_cents: 5, must_cite: [] })
+    assert only_check("[cases.check.Contains]\ntext = \"April 15\"") == Result.Ok(Check.Contains { text: "April 15" })
+    assert only_check("[cases.check.Pattern]\nregex = 'Form \\d+'") == Result.Ok(Check.Pattern { regex: "Form \\d+" })
+    assert only_check("check = \"Abstain\"") == Result.Ok(Check.Abstain)
+    assert only_check("[cases.check.Rubric]\nlines = [\"is polite\"]")
+        == Result.Ok(Check.Rubric { lines: ["is polite"], must_cite: [] })
+}
+
+test "a bad value is refused with its case and field" {
+    assert refused("[cases.check.Number]\nexpected_cents = -1") == ("a", "check.Number.expected_cents")
+    assert refused("[cases.check.Number]\nexpected_cents = 14.5") == ("a", "check.Number.expected_cents")
+    assert refused("[cases.check.Number]\nmust_cite = []") == ("a", "check.Number.expected_cents")
+    assert refused("[cases.check.Number]\nexpected_cents = 1\nmust_cite = [\"\"]") == ("a", "check.Number.must_cite")
+    assert refused("[cases.check.Number]\nexpected_cents = 1\nmust_cite = [7]") == ("a", "check.Number.must_cite")
+    assert refused("[cases.check.Contains]\ntext = \"  \"") == ("a", "check.Contains.text")
+    assert refused("[cases.check.Pattern]\nregex = '('") == ("a", "check.Pattern.regex")
+    assert refused("[cases.check.Rubric]\nlines = []") == ("a", "check.Rubric.lines")
+}
+
+test "misspelled names are refused, not ignored" {
+    assert refused("[cases.check.Vibes]\ntext = \"x\"") == ("a", "check.Vibes")
+    assert refused("check = \"Shrug\"") == ("a", "check.Shrug")
+    assert refused("[cases.check.Number]\nexpected_cents = 1\nmust_sight = []") == ("a", "check.Number.must_sight")
+    assert refused("note = \"x\"\ncheck = \"Abstain\"") == ("a", "note")
+}
+
+test "a case needs exactly one check" {
+    assert refused("") == ("a", "check")
+    assert refused("[cases.check.Contains]\ntext = \"x\"\n[cases.check.Pattern]\nregex = \"x\"") == ("a", "check")
+}
+
+test "a case without an id is named by its position" {
+    let text = "name = \"t\"\n[[cases]]\nquestion = \"q\"\ncheck = \"Abstain\"\n"
+    assert parse_suite(text) is .Err(.Case { id: "#1", field: "id", .. })
+}
+
+test "two cases cannot share an id" {
+    let text = suite_with("check = \"Abstain\"")
+    let twice = "$text[[cases]]\nid = \"a\"\nquestion = \"again?\"\ncheck = \"Abstain\"\n"
+    assert parse_suite(twice) is .Err(.Case { id: "a", field: "id", .. })
+}
+
+test "a suite needs a name, at least one case and valid TOML" {
+    assert parse_suite("[[cases]]\nid = \"a\"\nquestion = \"q\"\ncheck = \"Abstain\"") is .Err(.Suite { field: "name", .. })
+    assert parse_suite("name = \"tax\"") is .Err(.Suite { field: "cases", .. })
+    assert parse_suite("name = \"tax\"\ncases = []") is .Err(.Suite { field: "cases", .. })
+    assert parse_suite("name = ") is .Err(.Syntax { .. })
+}

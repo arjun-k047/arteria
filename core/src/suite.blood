@@ -1,18 +1,142 @@
-/// Reads hand-written TOML suites.
+/// Reads hand-written TOML suites and refuses anything that is not exactly right.
+///
+/// Each `[[cases]]` table has an `id`, a `question` and one check: a table named after its kind, such
+/// as `[cases.check.Number]`, or `check = "Abstain"`, which has no settings.
 namespace arteria.core
 
 @derive(std.Eq, std.Show)
 pub enum BadSuite {
     /// The text is not valid TOML.
-    Syntax { detail: str },
-    /// The TOML is valid but does not describe a suite.
-    Shape { detail: str },
+    Syntax { line: u64, problem: str },
+    /// Something outside the cases is wrong.
+    Suite { field: str, problem: str },
+    /// A case is wrong. A case with no usable id is named by its position, such as `#2`.
+    Case { id: str, field: str, problem: str },
 }
 
-/// Parses TOML text, then decodes its plain JSON form with the derived `std.Json` code.
-pub fn parse_suite(text: str) -> Suite fails { BadSuite } {
-    let value = try { toml.parse(text)? } catch { e => { fail BadSuite.Syntax { detail: "$e" } } }
-    try { std.json.decode<Suite>(toml.encode_json(value, false))? } catch {
-        e => { fail BadSuite.Shape { detail: "$e" } }
+/// One line for a person to read.
+pub fn BadSuite.describe(e: BadSuite) -> str {
+    match e {
+        .Syntax { line, problem } => "line $line: $problem",
+        .Suite { field, problem } => "$field: $problem",
+        .Case { id, field, problem } => "case $id, $field: $problem",
     }
+}
+
+pub fn parse_suite(text: str) -> Result<Suite, BadSuite> {
+    try load_suite(text)
+}
+
+/// A wrong field inside a case, before the case's id is attached.
+struct BadField { field: str, problem: str }
+
+priv fn bad(field: str, problem: str) -> BadField {
+    BadField { field: field.clone(), problem: problem.clone() }
+}
+
+priv fn load_suite(text: str) -> Suite fails { BadSuite } {
+    let root = try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => { fail BadSuite.Syntax { line, problem: msg } }
+    }
+    let name = try { suite_name(root)? } catch {
+        BadField { field, problem } => { fail BadSuite.Suite { field, problem } }
+    }
+    let tables = root.get_array("cases") ?? []
+    if tables.is_empty() { fail BadSuite.Suite { field: "cases", problem: "needs at least one [[cases]] table" } }
+    let cases: Vec<Case> = []
+    for i in 0..tables.len() {
+        let id = tables[i].get_str("id") ?? "#${i + 1}"
+        let next = try { load_case(tables[i])? } catch {
+            BadField { field, problem } => { fail BadSuite.Case { id, field, problem } }
+        }
+        for earlier in cases {
+            if earlier.id == next.id { fail BadSuite.Case { id, field: "id", problem: "is used by an earlier case" } }
+        }
+        cases.push(move next)
+    }
+    Suite { name, cases }
+}
+
+priv fn suite_name(root: toml.Value) -> str fails { BadField } {
+    only_keys(root, "", ["name", "cases"])?
+    text_field(root, "", "name")?
+}
+
+priv fn load_case(table: toml.Value) -> Case fails { BadField } {
+    only_keys(table, "", ["id", "question", "check"])?
+    Case {
+        id: text_field(table, "", "id")?,
+        question: text_field(table, "", "question")?,
+        check: load_check(table)?,
+    }
+}
+
+priv fn load_check(table: toml.Value) -> Check fails { BadField } {
+    let .Some(check) = table.get("check") else { fail bad("check", "is missing") }
+    if check is .Str(kind) {
+        if kind == "Abstain" { return Check.Abstain }
+        fail bad("check.$kind", "is not a check that works without settings")
+    }
+    let kinds = keys(check)
+    if kinds.len() != 1 { fail bad("check", "needs exactly one kind") }
+    let kind = kinds[0].clone()
+    let at = "check.$kind."
+    let .Some(settings) = check.get_table(kind) else { fail bad("check.$kind", "must be a table") }
+    if kind == "Number" {
+        only_keys(settings, at, ["expected_cents", "must_cite"])?
+        let cents = settings.get_int("expected_cents") ?? -1
+        if cents < 0 { fail bad("${at}expected_cents", "must be a whole number of cents, 0 or more") }
+        return Check.Number { expected_cents: cents.to_u64(), must_cite: text_list(settings, at, "must_cite")? }
+    }
+    if kind == "Contains" {
+        only_keys(settings, at, ["text"])?
+        return Check.Contains { text: text_field(settings, at, "text")? }
+    }
+    if kind == "Pattern" {
+        only_keys(settings, at, ["regex"])?
+        let regex = text_field(settings, at, "regex")?
+        if compile_pattern(regex) is .Err(e) { fail bad("${at}regex", "is not a usable pattern: ${e.why}") }
+        return Check.Pattern { regex }
+    }
+    if kind == "Rubric" {
+        only_keys(settings, at, ["lines", "must_cite"])?
+        let lines = text_list(settings, at, "lines")?
+        if lines.is_empty() { fail bad("${at}lines", "needs at least one line") }
+        return Check.Rubric { lines, must_cite: text_list(settings, at, "must_cite")? }
+    }
+    fail bad("check.$kind", "is not a kind of check")
+}
+
+priv fn keys(table: toml.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if table is .Table(entries) {
+        for entry in entries { out.push(entry.key.clone()) }
+    }
+    out
+}
+
+/// Refuses names the loader would otherwise ignore, which are usually spelling mistakes.
+priv fn only_keys(table: toml.Value, at: str, known: Vec<str>) fails { BadField } {
+    for key in keys(table) {
+        if !known.contains(key) { fail bad("$at$key", "is not a known field") }
+    }
+}
+
+priv fn text_field(table: toml.Value, at: str, key: str) -> str fails { BadField } {
+    let text = table.get_str(key) ?? ""
+    if text.trim().is_empty() { fail bad("$at$key", "must be text that is not empty") }
+    text
+}
+
+/// A list of non-empty texts. A missing list is empty.
+priv fn text_list(table: toml.Value, at: str, key: str) -> Vec<str> fails { BadField } {
+    let out: Vec<str> = []
+    if table.get(key) is .None { return out }
+    let .Some(items) = table.get_array(key) else { fail bad("$at$key", "must be a list") }
+    for item in items {
+        let text = if item is .Str(v) { v.clone() } else { "" }
+        if text.trim().is_empty() { fail bad("$at$key", "must hold only text that is not empty") }
+        out.push(text)
+    }
+    out
 }

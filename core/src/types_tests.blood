@@ -18,33 +18,3 @@ test "a check with data fields survives JSON" {
     assert std.json.decode<Check>(text)? == check
     assert std.json.decode<Check>(std.json.encode(Check.Abstain))? == Check.Abstain
 }
-
-test "a TOML suite decodes into typed cases" {
-    let suite = parse_suite(SAMPLE)?
-    assert suite.name == "tax"
-    assert suite.cases.len() == 2
-    assert suite.cases[0].check == Check.Number { expected_cents: 1_460_000, must_cite: ["p501"] }
-    assert suite.cases[1].check == Check.Contains { text: "April 15" }
-}
-
-test "a suite with an unknown check kind is refused" {
-    let bad = SAMPLE.replace("Contains", "Vibes")
-    assert (try parse_suite(bad)) is .Err(_)
-}
-
-const SAMPLE: str = r#"
-name = "tax"
-
-[[cases]]
-id = "std-deduction"
-question = "What is the 2024 standard deduction for a single filer?"
-[cases.check.Number]
-expected_cents = 1460000
-must_cite = ["p501"]
-
-[[cases]]
-id = "due-date"
-question = "When is the return due?"
-[cases.check.Contains]
-text = "April 15"
-"#

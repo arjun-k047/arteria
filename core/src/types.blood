@@ -30,3 +30,12 @@ pub struct Suite {
     pub name: str,
     pub cases: Vec<Case>,
 }
+
+/// What grading one answer found.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Verdict {
+    Pass,
+    Fail { note: str },
+    /// The judge's reply could not be read. Never counts as a pass.
+    JudgeBroke { raw: str },
+}
