@@ -254,12 +254,22 @@ be if they were read that way.
 - **v2's gain does not hold up.** The judge failed none of the 36 answers. What is left of v2's lead comes from
   replies it could not be read on, and disappears when those are read as written.
 - **Inkling is still ahead of Nemotron** with both prompts.
-- **The judge is too unreliable in form.** 9 of its 72 replies so far are malformed. It should be asked for a
-  simpler reply before the next run.
+- **The judge is too unreliable in form.** 9 of its 72 replies so far are malformed. It is now
+  asked for a simpler one; see below.
 - The judge has not been shown a bad answer to these three cases, so this does not prove it would catch one.
 
 The recordings with these judgements are in `cassettes/phase3/rule3/`. The ones beside that folder were judged
 before the change and have no verdicts for these cases.
+
+## Judge reply format, changed after the run
+
+The judge is now asked to start with PASS or FAIL, then give one short reason, instead of writing JSON. Anything
+unclear is still `JudgeBroke` and never a pass.
+
+- **Not tried on the real judge yet.** It was built and tested offline, with no calls.
+- **The scores above do not change.** The recorded replies are still read as before, and the 9 malformed ones stay
+  unreadable. They are now test data.
+- Grading the saved answers again with the new format would take 72 judge calls: 6 cases, 3 runs, 4 pairs.
 
 ## Gate
 
