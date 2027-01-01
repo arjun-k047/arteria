@@ -22,7 +22,7 @@ distinct repro or new version or platform data. The limit is 5 new issues an hou
 
 | # | Issue | Kind | Upstream |
 |---|---|---|---|
-| 1 | Generic function in a layer `defer` is refused | Bug | None found; related #11946, #8309 |
+| 1 | A generic call in a layer `defer` is refused without a reason | Rough edge | Related: #11946 |
 | 2 | `caps: []` does not stop a function asking its caller for `Fs` | Missing feature | None found |
 | 3 | `T.check` is refused for a refined `str` | Missing feature, doc gap | None found; related #12813 |
 | 4 | A refined `Vec` type is accepted but no value can be made | Bug | #3287 (struct base) |
@@ -34,12 +34,17 @@ distinct repro or new version or platform data. The limit is 5 new issues an hou
 | 10 | `std.perf.stats` cannot compare pass rates | Missing feature | None found |
 | 11 | `for_n_bounded` callbacks cannot forward a failure | Missing feature | None found |
 | 12 | `http` needs `.Process` | Rough edge | None found |
+| 13 | `with_timeout` giving a `str` is refused inside a layer | Bug | None found |
+| 14 | `match move` with a nested pattern gives `view_escapes` | Bug | #1428 |
+| 15 | The guide's wording on layer order is easy to read backwards | Doc gap | None found |
+| 16 | The HTTP stub cannot give a different reply each time | Missing feature | None found |
 
-Best candidate for a new report: 1. Entries 2 and 3 are next.
+Best candidate for a new report: 13. Entries 2, 3 and 15 are next.
 
-## 1. Generic function in a layer `defer` is refused
+## 1. A generic call in a layer `defer` is refused without a reason
 
-**Kind:** bug, with an error that gives no reason.
+**Kind:** rough edge. The limit itself is documented: the effects guide allows "one direct non-generic call,
+no nested args". The error does not say so.
 
 ```blood
 namespace app
@@ -53,16 +58,13 @@ layer S.Live: S {
 test "s" { provide { S.Live } { assert S.n() == 1 } }
 ```
 
-- **Expected:** `blood check` accepts it, or says that a layer `defer` cannot call a generic function.
+- **Expected:** the error says that a layer `defer` cannot call a generic function, and points at it.
 - **Actual:** `[check] unsupported construct: layer_step (app.S.Live) (in app.blood:4:1)`. The line is the
   layer's, not the `defer`'s. With `drop_it<u64>(c)` the error is the same, from `[contract]`.
-- **Narrowed down:** it passes with `fn drop_it(x: u64)`, and the generic `defer` passes in an ordinary
-  function body.
-- **Where it matters:** `defer std.sync.Shared.release_mutex(move c)` is refused for the same reason, so a
-  layer cannot directly release a shared mutex it owns.
-- **Workaround in Arteria:** a non-generic helper, `release`, in the `model` package.
-- **Upstream:** none found. [#11946](https://github.com/anomalyco/blood/issues/11946) is a `defer` of a
-  function value; [#8309](https://github.com/anomalyco/blood/issues/8309) is a method call on 0.0.23.
+- **Where it matters:** `defer std.sync.Shared.release_mutex(move c)` is refused for this reason.
+- **Workaround in Arteria:** small non-generic helpers, such as `release` in `live/src/limit.blood`.
+- **Upstream:** no exact match. [#11946](https://github.com/anomalyco/blood/issues/11946) (open) is the same
+  unhelpful error for a `defer` of a function value.
 
 ## 2. `caps: []` does not stop a function asking its caller for `Fs`
 
@@ -235,6 +237,75 @@ same list as the dependency's `caps`:
   ceiling does not include '.Process'`.
 - **Workaround in Arteria:** `.Process` is granted in the packages that use `http`, and `core` and
   `offline` do not depend on it.
+- **Upstream:** none found.
+
+## 13. `with_timeout` giving a `str` is refused inside a layer
+
+**Kind:** bug.
+
+```blood
+namespace app
+service M { fn ask(q: u64) -> str }
+layer M.T: M needs { std.tasks.Tasks } {
+    fn ask(q: u64) -> str {
+        try { with_timeout(std.time.seconds(5)) { "b" } } catch { std.tasks.Timeout => "late" }
+    }
+}
+```
+
+- **Expected:** accepted, as the same body is in an ordinary function.
+- **Actual:** `[access] unsupported closure: a closure or function can be stored or returned only as a
+  fn(T) -> R, and only if it captures nothing`, although nothing is stored, returned or captured.
+- **Narrowed down:** the same layer is accepted when the result is a `u64` or a `Vec<u64>`, and when the op
+  calls a function that holds the `with_timeout`.
+- **Workaround in Arteria:** the time limit is in a runner function, not in a layer.
+- **Upstream:** none found.
+
+## 14. `match move` with a nested pattern gives `view_escapes`
+
+**Kind:** bug.
+
+```blood
+namespace app
+pub enum Bad { Missing, Old { why: str } }
+fn find(q: str) -> Result<str, Bad> { if q == "a" { .Ok(q.clone()) } else { .Err(Bad.Missing) } }
+pub fn cached(q: str) -> str { match move find(q) { .Ok(a) => a, .Err(.Missing) => "x", .Err(_) => "y" } }
+```
+
+- **Expected:** `a` is owned, because of `match move`.
+- **Actual:** `[access] rejected view_escapes: borrowed view`. Without the nested `.Err(.Missing)` arm it is
+  accepted.
+- **Workaround in Arteria:** `Model.Cache` tests for `.Err(.NoAnswer { .. })` with `is` first, then uses `?`.
+- **Upstream:** [#1428](https://github.com/anomalyco/blood/issues/1428) (open).
+
+## 15. The guide's wording on layer order is easy to read backwards
+
+**Kind:** doc gap. The effects guide says that in `provide { S.Live, S.Auth, S.Log }`, "`S.Log`" is
+"innermost". That can be read as closest to `S.Live`. It is the opposite: the last layer is asked first.
+
+```blood
+namespace app
+service M { fn ask() -> str }
+layer Base: M { fn ask() -> str { "b" } }
+layer M.A: M needs { M } { fn ask() -> str { "A(${M.ask()})" } }
+layer M.B: M needs { M } { fn ask() -> str { "B(${M.ask()})" } }
+test "order" { provide { Base, M.A, M.B } { assert M.ask() == "B(A(b))" } }
+```
+
+- **Expected:** the guide says which layer a call reaches first.
+- **Actual:** the test passes, so a call reaches `M.B`, then `M.A`, then `Base`.
+- **Where it matters:** with retries and a rate limit in the wrong order, repeats escape the limit.
+- **Workaround in Arteria:** the order is written down in `docs/tech.md` and tested.
+- **Upstream:** none found.
+
+## 16. The HTTP stub cannot give a different reply each time
+
+**Kind:** missing feature.
+
+- **Repro:** none needed. Each `http.StubRoute` holds one reply, and there is no way to queue several.
+- **Wanted:** "429 first, then 200" for one path, which is what a retry test needs.
+- **Workaround in Arteria:** a small test layer above the HTTP one refuses the first ask
+  (`app/src/stack_tests.blood`).
 - **Upstream:** none found.
 
 ## Checked and not worth reporting
