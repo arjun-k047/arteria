@@ -1,0 +1,32 @@
+/// The shapes a suite is made of.
+namespace arteria.core
+
+/// A rate in thousandths, so `1000` is every run passing.
+pub type Permille = u64 where self <= 1000
+
+/// How many times each case is asked.
+pub type Runs = u64 where self >= 1 && self <= 20
+
+/// How one answer is graded.
+@derive(std.Json, std.Eq, std.Show)
+pub enum Check {
+    Number { expected_cents: u64, must_cite: Vec<str> },
+    Contains { text: str },
+    Pattern { regex: str },
+    Abstain,
+    Rubric { lines: Vec<str>, must_cite: Vec<str> },
+}
+
+/// One question and the check its answer must meet.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Case {
+    pub id: str,
+    pub question: str,
+    pub check: Check,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Suite {
+    pub name: str,
+    pub cases: Vec<Case>,
+}

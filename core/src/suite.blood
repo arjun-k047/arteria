@@ -1,0 +1,18 @@
+/// Reads hand-written TOML suites.
+namespace arteria.core
+
+@derive(std.Eq, std.Show)
+pub enum BadSuite {
+    /// The text is not valid TOML.
+    Syntax { detail: str },
+    /// The TOML is valid but does not describe a suite.
+    Shape { detail: str },
+}
+
+/// Parses TOML text, then decodes its plain JSON form with the derived `std.Json` code.
+pub fn parse_suite(text: str) -> Suite fails { BadSuite } {
+    let value = try { toml.parse(text)? } catch { e => { fail BadSuite.Syntax { detail: "$e" } } }
+    try { std.json.decode<Suite>(toml.encode_json(value, false))? } catch {
+        e => { fail BadSuite.Shape { detail: "$e" } }
+    }
+}

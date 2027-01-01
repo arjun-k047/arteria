@@ -1,0 +1,48 @@
+/// Money as whole cents. No floating point anywhere.
+namespace arteria.core
+
+/// Prints `cents` as dollars: `123456789` becomes `$1,234,567.89`.
+pub fn format_cents(cents: u64) -> str {
+    let digits = "${cents / 100}"
+    let out = "$$"
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    let rest = cents % 100
+    out.push(if rest < 10 { ".0$rest" } else { ".$rest" })
+    out
+}
+
+/// Reads dollars as cents. Accepts an optional `$`, correctly placed commas, and either no decimals
+/// or exactly two. Anything else, including an amount too large for `u64`, is `None`.
+pub fn parse_cents(text: str) -> Option<u64> {
+    let start: u64 = if text.starts_with("$$") { 1 } else { 0 }
+    let point = text.find(".") ?? text.len()
+    if point < text.len() && text.len() - point != 3 { return .None }
+    let .Some(digits) = ungroup(text[start..point]) else { return .None }
+    digits.push(if point < text.len() { text[point + 1..text.len()] } else { "00" })
+    if !all_digits(digits) { return .None }
+    try { std.num.parse_u64(digits)? }
+}
+
+/// Removes thousands commas, or answers `None` when a group has the wrong length.
+priv fn ungroup(whole: str) -> Option<str> {
+    let groups = whole.split(",")
+    let out = ""
+    for i in 0..groups.len() {
+        let size = groups[i].len()
+        let fits = if groups.len() == 1 { size > 0 } else if i == 0 { size >= 1 && size <= 3 } else { size == 3 }
+        if !fits { return .None }
+        out.push(groups[i])
+    }
+    .Some(out)
+}
+
+priv fn all_digits(text: str) -> bool {
+    let bytes: [u8] = text
+    for b in bytes {
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}

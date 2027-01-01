@@ -1,0 +1,27 @@
+namespace arteria.core
+
+test "cents print with commas and two decimals" {
+    assert format_cents(0) == "$$0.00"
+    assert format_cents(5) == "$$0.05"
+    assert format_cents(123_456_789) == "$$1,234,567.89"
+}
+
+test "money text that is not exact cents is refused" {
+    for text in ["", "$$", "1,23.00", "12.3", "1.234", "abc", "-4.00", "1,234,56", "$$1,,234.00"] {
+        assert parse_cents(text) is .None
+    }
+    assert parse_cents("$$99999999999999999999.00") is .None
+}
+
+test "plain and dollar spellings read the same" {
+    assert parse_cents("1234567.89") == Option.Some(123_456_789u64)
+    assert parse_cents("$$1,234,567.89") == Option.Some(123_456_789u64)
+    assert parse_cents("$$1,234") == Option.Some(123_400u64)
+}
+
+test "any cents value survives printing and parsing" (seed: u64, mut t: std.Tape) {
+    let digits = t.pick(20)
+    let cents = t.pick_any()
+    for _ in 0..digits { cents = cents / 10 }
+    assert parse_cents(format_cents(cents)) == Option.Some(cents)
+}
