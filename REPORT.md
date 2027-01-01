@@ -215,15 +215,24 @@ plain instruction. v2 asks for the figure with its source, and to say so when un
   kilometre rate failed in all 36 answers. These figures are recent, so the models may not know them.
 - **The sample is small:** one topic, 20 cases, and repeats of a case are not independent.
 
-## Number rule, with real answers
+## Number rule, changed after the run
 
 46 of 47 passes under `Number` stated the right amount as the answer. One did not: it said "I cannot
 determine the tax-free threshold for the 2026-27 income year", then gave the 2024-25 figure, which is the
-same. Suggested: keep the rule, but fail a `Number` answer that declines.
+same. `Number` now fails an answer that declines. The tables above use the rule as it was during the run.
 
-For `Abstain`, suggested: let the judge decide, so that a worked example is allowed.
-Neither is changed yet. The first can be tested on the saved answers without new calls. The second needs
-new judge calls, about 36 for the saved abstain answers.
+Regrading the saved answers under the new rule, with no new calls:
+
+| All 60 answers | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
+|---|---|---|---|---|
+| Old rule | 35 (58%) | 41 (68%) | 44 (73%) | 49 (82%) |
+| New rule | 35 (58%) | 40 (67%) | 44 (73%) | 49 (82%) |
+
+Only that one answer changed. Nemotron now gets 25 of 42 facts with either prompt. The cases that passed
+every time, fixed and regressed are the same as before.
+
+`Abstain` is unchanged. Letting the judge decide, so that a worked example is allowed, would need about 36
+new judge calls.
 
 ## Gate
 
