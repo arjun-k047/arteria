@@ -7,10 +7,11 @@ Checked with Blood 0.0.29, Clang 23.1.7 and Arch Linux on 1 January 2027. The to
 
 | Folder | Package | `caps` | Holds |
 |---|---|---|---|
-| `core/` | `arteria.core` | none | cents, checks, suites |
+| `core/` | `arteria.core` | none | cents, checks, suites, scorers, results |
 | `model/` | `arteria.model` | Fs, Clock | `Model` service; Script, Record and Limit layers |
 | `nim/` | `arteria.nim` | Net, Clock, Random, Fs, Scheduler, Process | `Nim` layer |
-| `app/` | `arteria` | the above, Env, Stdio | the program |
+| `app/` | `arteria` | the above, Env, Stdio | the `arteria` program |
+| `offline/` | `arteria.offline` | Fs, Env, Stdio | `compare`, and a placeholder for `regrade` |
 
 - `nim` needs `.Process` because `http` declares it, and a package cannot grant what it lacks.
 - `model` has `test_caps: [.Scheduler]` for the virtual-time test.
@@ -36,11 +37,16 @@ A `main` in `core` that needs files is refused with the same rule:
 A function that declares `needs { std.sys.Fs }` and leaves its caller to provide it is **accepted**.
 Two things cover that case:
 
-1. `core/src/purity_tests.blood` stores the grading functions as plain `fn` values. Those cannot carry
-   services, so adding `needs` to one is refused with `second_class_closure`. A stored `fn` cannot
-   declare `fails` either, so graders should return `Option` or `Result`.
-2. The program that regrades must live in a package without `.Net`. `app` has `.Net`, so `regrade`
-   and `compare` need their own member.
+1. `core/src/purity_tests.blood` stores every public function of `core` as a plain `fn` value. Those
+   cannot carry services, so adding `needs` to one is refused by `blood check` with
+   `second_class_closure`. A stored `fn` cannot declare `fails` either, so these functions return
+   `Option` or `Result`. One with a `requires` rule is wrapped: `{ a, b => pass_rate(a, b) }`.
+2. `blood check` cannot know that a new function is missing from that test.
+   `scripts/check-purity.sh` can: it lists the public functions and fails on a missing one, or on any
+   that has `needs`. CI must run it.
+
+`compare` and `regrade` live in `arteria.offline`, which has no `.Net`. They provide `SystemFs`,
+`SystemEnv` and `SystemStdio` one by one, because `std.sys.Host` includes the network.
 
 ## Answers
 
@@ -48,9 +54,9 @@ Two things cover that case:
 `{"Number":{"expected_cents":1460000,"must_cite":["p501"]}}` and reads back. Tested in `core`.
 
 **b. Does `toml` decode into structs?** Not directly: `toml.parse` gives a `toml.Value`.
-`toml.encode_json(value, false)` turns that into plain JSON, which `std.json.decode<Suite>` reads, so
-suites can be TOML. A check is written as a table named after its kind, such as
-`[cases.check.Number]`. Tested in `core`.
+`toml.encode_json(value, false)` with `std.json.decode<Suite>` works, but ignores unknown fields and
+cannot say which case is wrong. `core/src/suite.blood` reads the `toml.Value` itself, so an error names
+the case and field.
 
 **c. Does a refinement `where` work on lengths?** Fully on numbers only.
 
@@ -79,6 +85,23 @@ gives the exit code. `--suite` and `--runs` are tested in `app`.
 zero is invalid. Pass or fail results give `Inconclusive` with `InvalidSamples`, and a higher pass rate
 reads as `Slower`. Use a paired test on the cases whose result changed.
 
+## Grading rules
+
+| Check | Passes when |
+|---|---|
+| `Number` | the exact amount appears anywhere in the answer, and every `must_cite` appears as whole words |
+| `Contains` | the text appears as whole words, ignoring case and line breaks |
+| `Pattern` | the regex matches anywhere; case matters unless it starts with `(?i)` |
+| `Abstain` | the answer says it cannot answer, and gives no `$` amount |
+| `Rubric` | never, until there is a judge: always `JudgeBroke` |
+
+- An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
+  $13,850" passes for 14,600.
+- Amounts must be exact. `$1.5 million`, `12%`, `-$5` and `p501` are not read as money.
+- `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
+- A case is stable when every run passed. A stable case that turns unstable is a regression, and so
+  is one that disappears from the new results.
+
 ## Names used
 
 - Tape: `t.pick(n)`, `t.pick_any()` in `test "..." (seed: u64, mut t: std.Tape)`
@@ -98,3 +121,10 @@ reads as `Slower`. Use a paired test on the cases whose result changed.
 - `--engine vm` refuses tests that use `MemFs`, so run only the virtual-time test there.
 - The limiter's burst must be 1. A larger burst on top of a steady 35 a minute breaks the limit.
 - `blood map pkg/http` works only in Blood's own repository. Use `blood map --sig 'http.*'`.
+- A variable named like a package hides it: with a parameter called `regex`, `regex.is_match(..)`
+  is read as a method on the parameter.
+- `std.text.Char` has no `Show`. Append one with `std.text.push_char(mut out, c)`.
+- Names are shared across a namespace's files, tests included, so a test helper can clash with a
+  private function.
+- `regex.Matcher.compile` runs in linear time. `regex.compile_pcre` backtracks and is not used.
+- `blood test core --seeds 0:3000` takes about 96 seconds. Use `-k` to run one property at a time.
