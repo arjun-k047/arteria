@@ -1,0 +1,44 @@
+namespace arteria.offline.compare
+
+const PASSING: str = "{\"suite\":\"tax\",\"cases\":[{\"id\":\"a\",\"verdicts\":[\"Pass\"]},{\"id\":\"b\",\"verdicts\":[{\"Fail\":{\"note\":\"wrong\"}}]}]}"
+const FAILING: str = "{\"suite\":\"tax\",\"cases\":[{\"id\":\"a\",\"verdicts\":[{\"Fail\":{\"note\":\"found $$2.00\"}}]},{\"id\":\"b\",\"verdicts\":[\"Pass\"]}]}"
+
+/// Runs the comparison on two texts and gives the exit code, standard output and standard error.
+fn outcome(before: str, after: str) -> (u8, str, str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("old.json", before)?
+    std.sys.write_text("new.json", after)?
+    provide { std.sys.Stdio.Capture } {
+        let code = run(Compare { before: "old.json", after: "new.json" })
+        (code, std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
+    }
+}
+
+test "a case that stops passing exits 1 and is named" {
+    provide { std.sys.MemFs } {
+        assert outcome(PASSING, FAILING)? == (1, "regressed a: found $$2.00\nfixed b\n1 regressed, 0 missing, 1 fixed\n", "")
+    }
+}
+
+test "a passing case that disappears exits 1" {
+    provide { std.sys.MemFs } {
+        assert outcome(PASSING, "{\"suite\":\"tax\",\"cases\":[]}")? == (1, "missing a\n0 regressed, 1 missing, 0 fixed\n", "")
+    }
+}
+
+test "no regression exits 0" {
+    provide { std.sys.MemFs } {
+        assert outcome(PASSING, PASSING)? == (0, "0 regressed, 0 missing, 0 fixed\n", "")
+    }
+}
+
+test "an unreadable file exits 2, so it is never taken for a clean result" {
+    provide { std.sys.MemFs } {
+        let (code, out, err) = outcome(PASSING, "{")?
+        assert code == 2
+        assert out == ""
+        assert err.starts_with("arteria: new.json: not a results file")
+        provide { std.sys.Stdio.Capture } {
+            assert run(Compare { before: "nowhere.json", after: "new.json" }) == 2
+        }
+    }
+}

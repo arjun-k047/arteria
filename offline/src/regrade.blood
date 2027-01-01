@@ -1,0 +1,9 @@
+/// `arteria-regrade`: grades saved answers again. Needs the replay layer, which does not exist yet.
+namespace arteria.offline.regrade
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.eprintln("arteria: regrade is not built yet")
+        2
+    }
+}

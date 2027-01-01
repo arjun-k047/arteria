@@ -1,0 +1,58 @@
+/// `arteria-compare OLD NEW`: exits 1 when a case that used to pass no longer does.
+namespace arteria.offline.compare
+
+@derive(cli.Command)
+pub struct Compare {
+    @cli.Command(positional: true, help: "Results to compare against")
+    before: str,
+    @cli.Command(positional: true, help: "New results")
+    after: str,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<Compare>("arteria-compare", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 clean, 1 regressed, 2 when the comparison could not be made.
+pub fn run(flags: Compare) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        let before = read_results(flags.before)?
+        let after = read_results(flags.after)?
+        let c = arteria.core.compare(before, after)?
+        std.sys.Stdio.write_out(report(c))?
+        if c.is_clean() { 0 } else { 1 }
+    } catch {
+        arteria.core.BadResults { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+priv fn read_results(path: str) -> arteria.core.Results needs { std.sys.Fs } fails {
+    arteria.core.BadResults, std.sys.IoError
+} {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail arteria.core.BadResults { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+    match move arteria.core.parse_results(text) {
+        .Ok(r) => r,
+        .Err(e) => { fail arteria.core.BadResults { detail: "$path: ${e.detail}" } }
+    }
+}
+
+priv fn report(c: arteria.core.Comparison) -> str {
+    let out = ""
+    for r in c.regressed { out.push("regressed ${r.id}: ${r.note}\n") }
+    for id in c.missing { out.push("missing $id\n") }
+    for id in c.fixed { out.push("fixed $id\n") }
+    out.push("${c.regressed.len()} regressed, ${c.missing.len()} missing, ${c.fixed.len()} fixed\n")
+    out
+}

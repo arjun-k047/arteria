@@ -1,0 +1,9 @@
+/// Programs that grade and compare saved answers. Leaving `.Net` out of `caps` is what keeps them
+/// offline: `blood check` refuses any change that gives them the network.
+Package {
+    name: "arteria.offline"
+    version: "0.1.0"
+    src: "src"
+    caps: [.Fs, .Env, .Stdio]
+    deps: [Dep { name: "arteria.core", source: .Path { path: "../core" }, caps: [] }]
+}
