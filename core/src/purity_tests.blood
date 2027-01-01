@@ -1,0 +1,9 @@
+namespace arteria.core
+
+/// A stored `fn` value cannot carry services, so this stops compiling as soon as one of these
+/// functions needs files, the network or anything else from the host.
+test "grading functions need nothing from the host" {
+    let parse: fn(str) -> Option<u64> = parse_cents
+    let format: fn(u64) -> str = format_cents
+    assert parse(format(1_250)) == Option.Some(1_250u64)
+}
