@@ -3,7 +3,9 @@
 A local log of problems in Blood itself, kept so they can be reported upstream later. Nothing here has
 been posted.
 
-- **Version:** `blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)`, the latest release on 1 January 2027
+- **Version:** `blood 0.0.29 (#60aab0c7, store vintage #0a10e4f8)`, the latest release when this log was started. The repros
+  were run again on `blood 0.0.30 (#b47e811c, store vintage #0a10e4f8)` on 1 January 2027, except 8, 9, 12 and 16,
+  and gave the same results.
 - **Platform:** Arch Linux x86_64, Clang 23.1.7
 - Every repro below was run on that version. Each is an `app.blood` next to a `package.blood` holding
   `Package { name: "app" }`, unless the entry says otherwise.
@@ -34,12 +36,13 @@ distinct repro or new version or platform data. The limit is 5 new issues an hou
 | 10 | `std.perf.stats` cannot compare pass rates | Missing feature | None found |
 | 11 | `for_n_bounded` callbacks cannot forward a failure | Missing feature | None found |
 | 12 | `http` needs `.Process` | Rough edge | None found |
-| 13 | `with_timeout` giving a `str` is refused inside a layer | Bug | None found |
+| 13 | `with_timeout` giving a `str` is refused inside a layer | Bug | #395 |
 | 14 | `match move` with a nested pattern gives `view_escapes` | Bug | #1428 |
-| 15 | The guide's wording on layer order is easy to read backwards | Doc gap | None found |
+| 15 | The guide's wording on layer order is easy to read backwards | Doc gap | #951, closed |
 | 16 | The HTTP stub cannot give a different reply each time | Missing feature | None found |
 
-Best candidate for a new report: 13. Entries 2, 3 and 15 are next.
+No entry needs a new bug report. Entries 1, 4 and 13 add a distinct repro to an open issue, which Blood's rules ask for
+as a comment. The entries with nothing upstream are requests for features, not bugs.
 
 Phase 4, which ran Blood on GitHub's Ubuntu 24.04 machines with their own Clang, found no new issues.
 
@@ -261,7 +264,10 @@ layer M.T: M needs { std.tasks.Tasks } {
 - **Narrowed down:** the same layer is accepted when the result is a `u64` or a `Vec<u64>`, and when the op
   calls a function that holds the `with_timeout`.
 - **Workaround in Arteria:** the time limit is in a runner function, not in a layer.
-- **Upstream:** none found.
+- **Upstream:** [#395](https://github.com/anomalyco/blood/issues/395) (open) is the same refusal with
+  `Mutex.with`, which was fixed by 0.0.23. Its closed duplicate
+  [#2018](https://github.com/anomalyco/blood/issues/2018) shows that any closure in a layer op returning `str` can
+  trigger it.
 
 ## 14. `match move` with a nested pattern gives `view_escapes`
 
@@ -298,7 +304,8 @@ test "order" { provide { Base, M.A, M.B } { assert M.ask() == "B(A(b))" } }
 - **Actual:** the test passes, so a call reaches `M.B`, then `M.A`, then `Base`.
 - **Where it matters:** with retries and a rate limit in the wrong order, repeats escape the limit.
 - **Workaround in Arteria:** the order is written down in `docs/tech.md` and tested.
-- **Upstream:** none found.
+- **Upstream:** [#951](https://github.com/anomalyco/blood/issues/951) (closed) reports the order differing from
+  the documentation on 0.0.19.
 
 ## 16. The HTTP stub cannot give a different reply each time
 

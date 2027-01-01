@@ -20,6 +20,17 @@ every push.
 v1 is a plain instruction. v2 asks for the source and for an honest "I cannot determine this". It did not help on
 this suite. [results/tax/report.md](results/tax/report.md) has every case.
 
+## The page
+
+The saved answers can also be graded in a browser, offline. Each case shows its answers and why they passed or
+failed:
+
+![The page, showing the cases Inkling did not pass every time, with three failed answers opened](docs/images/page.png)
+
+Change an expected value or a question, and it shows which cases that affects:
+
+![The page after an expected amount was changed from $75,000 to $70,000, with one case now failing](docs/images/edit.png)
+
 ## Limits
 
 - The suite is small and covers one topic. Differences of a few answers mean little.
