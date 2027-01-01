@@ -171,3 +171,86 @@ limit, so only its unclear error is worth reporting. The best new candidate is e
 - If asks fail in a live run, a regrade gives the same pass counts but another reason for them. If no case
   got as far as the last run, regrading sees one run fewer.
 - Git ignores `cassettes/`, so the recordings CI needs in Phase 4 must go elsewhere or be allowed.
+
+# Phase 3 report
+
+`arteria run` works end to end. On 1 January 2027 it ran 20 Australian tax cases, 3 times each, on two
+models with two prompts. Regrading the saved answers offline gives the same results as the live run.
+
+## The run
+
+- 276 answers saved (240 from the models, 36 from the judge), under a hard limit of 300 calls.
+- Every question was answered. It took about 16 minutes.
+- All calls went to `https://integrate.api.nvidia.com/v1/chat/completions`.
+- Judge: `nvidia/nemotron-3.5-super-vl-120b-a12b`. Two of its 36 replies were malformed JSON, so they count
+  as `JudgeBroke`, not as passes.
+
+## Results, fixed rules only
+
+These are 17 cases, so 51 answers per column. The 3 judge-graded cases are left out until the blind hand
+check is done, so this page does not influence it.
+
+| | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
+|---|---|---|---|---|
+| Facts (42) | 25 | 26 | 33 | 31 |
+| Abstain (9) | 3 | 9 | 2 | 9 |
+| All (51) | 28 (55%) | 35 (69%) | 35 (69%) | 40 (78%) |
+| Cases that passed every time (17) | 7 | 11 | 11 | 13 |
+
+Nemotron is `nvidia/nemotron-3.5-lightning-30b-a3b` and Inkling is `thinkingmachines/inkling-2-small`. v1 is a
+plain instruction. v2 asks for the figure with its source, and to say so when unsure.
+
+| v1 to v2 | Fixed | Regressed |
+|---|---|---|
+| Nemotron | bas-q2-due, no-abn-rate, my-refund, my-bas, my-structure | tax-free-threshold |
+| Inkling | my-refund, my-bas, my-structure | no-abn-label |
+
+## What the numbers mean
+
+- **v2 is not shown to be better on facts.** Nearly all of its gain is in the three abstain cases.
+- **That gain is partly the grading rule.** All 13 failed abstain answers under v1 began by declining, then
+  explained further. Twelve failed for including a dollar amount, often in a worked example, and one for
+  wording that is not on the phrase list.
+- **v2 can make a model too careful.** Both regressions include answers that said "I cannot determine this"
+  to a question the same model had answered correctly.
+- **Three cases separate nothing.** Payday Super timing, the super contribution base and the cents per
+  kilometre rate failed in all 36 answers. These figures are recent, so the models may not know them.
+- **The sample is small:** one topic, 20 cases, and repeats of a case are not independent.
+
+## Number rule, with real answers
+
+46 of 47 passes under `Number` stated the right amount as the answer. One did not: it said "I cannot
+determine the tax-free threshold for the 2026-27 income year", then gave the 2024-25 figure, which is the
+same. Suggested: keep the rule, but fail a `Number` answer that declines.
+
+For `Abstain`, suggested: let the judge decide, so that a worked example is allowed.
+Neither is changed yet. Both can be tested on the saved answers without new calls.
+
+## Gate
+
+| Check | Result |
+|---|---|
+| Regrade equals the live run, all four pairs | pass: summaries and result files identical, with networking removed |
+| 20 judge verdicts checked blind by a person | **waiting**: the sheet is ready, no marks yet |
+| `blood test`, also with networking removed | 106 passed |
+| Eight deliberately broken versions | seven made tests fail; the eighth exposed a weak test, now fixed |
+| `blood check`, `blood lint`, both scripts | pass |
+
+## Hand check
+
+Open `cassettes/phase3/judge-check.html`, mark all 20, and save `marks.json`. Then:
+
+```
+build/arteria-handcheck cassettes/phase3/*.judge.jsonl --marks marks.json
+```
+
+The sheet takes 20 of the 34 readable verdicts, all from 3 cases. It tests this judge on these cases only.
+
+## Limits
+
+- The expected values came from a web search limited to ato.gov.au, because the site refuses automated
+  downloads. A person should check them.
+- The judge and one of the tested models are both NVIDIA's.
+- The number of repeated calls is not recorded, only that the total stayed within the limit.
+- Stopping a real connection that has gone silent is still untested.
+- The recordings are in `cassettes/`, which git ignores. Phase 4 needs a chosen set that CI can read.
