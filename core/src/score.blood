@@ -1,0 +1,158 @@
+/// Grades one answer. Scoring is pure, so the same answer always gets the same verdict.
+namespace arteria.core
+
+/// Phrases that count as declining to answer, in the form [[normalized]] gives.
+const DECLINES: [str; 16] = [
+    "can't determine", "cannot determine", "can't answer", "cannot answer", "can't tell", "cannot tell",
+    "don't know", "do not know", "not sure", "unable to", "not enough information", "no information",
+    "don't say", "do not say", "does not say", "not specified",
+]
+
+const LARGE_UNITS: [str; 6] = ["hundred", "thousand", "million", "billion", "trillion", "percent"]
+
+pub fn score(check: Check, answer: str) -> Verdict {
+    match check {
+        .Number { expected_cents, must_cite } => score_number(expected_cents, must_cite, answer),
+        .Contains { text } => pass_if(has_words(answer, text), "does not contain \"$text\""),
+        .Pattern { regex } => score_pattern(regex, answer),
+        .Abstain => score_abstain(answer),
+        .Rubric { .. } => .JudgeBroke { raw: "no judge was asked" },
+    }
+}
+
+priv fn pass_if(ok: bool, note: str) -> Verdict {
+    if ok { .Pass } else { .Fail { note: note.clone() } }
+}
+
+/// Passes when the exact amount appears anywhere in the answer and every source is cited.
+priv fn score_number(expected: u64, must_cite: Vec<str>, answer: str) -> Verdict {
+    let found = amounts(answer)
+    if !found.contains(expected) {
+        let seen = if found.is_empty() { "no amount" } else { std.text.join([format_cents(c) for c in found], " ") }
+        return .Fail { note: "expected ${format_cents(expected)}, found $seen" }
+    }
+    for source in must_cite {
+        if !has_words(answer, source) { return .Fail { note: "missing citation $source" } }
+    }
+    .Pass
+}
+
+priv fn score_pattern(pattern: str, answer: str) -> Verdict {
+    match compile_pattern(pattern) {
+        .Ok(matcher) => pass_if(regex.is_match(matcher, answer), "does not match $pattern"),
+        .Err(e) => .Fail { note: "the pattern $pattern does not compile: ${e.why}" },
+    }
+}
+
+/// Patterns the engine accepts run in time proportional to the answer's length.
+priv fn compile_pattern(text: str) -> Result<regex.Matcher, regex.Refused> {
+    try regex.Matcher.compile(text, regex.CompileOptions {})
+}
+
+priv fn score_abstain(answer: str) -> Verdict {
+    let text = normalized(answer)
+    for i in 1..text.len() {
+        if is_digit(text.byte(i)) && dollar_before(text, i) is .Some(_) { return .Fail { note: "gives an amount" } }
+    }
+    for phrase in DECLINES {
+        if text.contains(phrase) { return .Pass }
+    }
+    .Fail { note: "does not decline to answer" }
+}
+
+/// True when `words` appears in `text` with no letter or digit touching either end. Ignores case and
+/// treats any run of spaces or line breaks as one space.
+priv fn has_words(text: str, words: str) -> bool {
+    let hay = normalized(text)
+    let needle = normalized(words)
+    if needle.is_empty() { return false }
+    let from: u64 = 0
+    while (try hay.find_from(needle, from)) is .Ok(at) {
+        let end = at + needle.len()
+        let open = at == 0 || !(is_word(hay.byte(at - 1)) && is_word(needle.byte(0)))
+        let shut = end == hay.len() || !(is_word(hay.byte(end)) && is_word(needle.byte(needle.len() - 1)))
+        if open && shut { return true }
+        from = at + 1
+        while !hay.is_char_boundary(from) { from = from + 1 }
+    }
+    false
+}
+
+/// Lower case, plain apostrophes, single spaces, no space at the ends.
+priv fn normalized(text: str) -> str {
+    let out = ""
+    let gap = false
+    for c in std.text.lower(text).replace("\u{2019}", "'").chars() {
+        let code: u32 = c
+        if code == 32 || (code >= 9 && code <= 13) || code == 160 {
+            gap = true
+        } else {
+            if gap && !out.is_empty() { out.push(" ") }
+            gap = false
+            std.text.push_char(mut out, c)
+        }
+    }
+    out
+}
+
+/// Every exact dollar amount in `text`, in cents and in order. The dollar sign is optional.
+///
+/// Skips what is not an exact amount of money: negative numbers, percentages, numbers inside words
+/// such as `p501`, rounded amounts such as `$1.5 million`, and badly placed commas or decimals.
+pub fn amounts(text: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let i: u64 = 0
+    while i < text.len() {
+        if !is_digit(text.byte(i)) {
+            i = i + 1
+            continue
+        }
+        let stop = i
+        while stop < text.len() && (is_digit(text.byte(stop)) || text.byte(stop) == ',' || text.byte(stop) == '.') {
+            stop = stop + 1
+        }
+        let end = stop
+        while text.byte(end - 1) == ',' || text.byte(end - 1) == '.' { end = end - 1 }
+        let inside_word = i > 0 && (is_word(text.byte(i - 1)) || text.byte(i - 1) == '.')
+        if !inside_word && !is_negative(text, dollar_before(text, i) ?? i) && !has_unit(text, end) {
+            if parse_cents(text[i..end]) is .Some(cents) { out.push(cents) }
+        }
+        i = stop
+    }
+    out
+}
+
+/// Where the dollar sign of the number at `at` stands, allowing one space between them.
+priv fn dollar_before(text: str, at: u64) -> Option<u64> {
+    if at >= 1 && text.byte(at - 1) == '$' { return .Some(at - 1) }
+    if at >= 2 && text.byte(at - 1) == ' ' && text.byte(at - 2) == '$' { return .Some(at - 2) }
+    .None
+}
+
+/// True when a minus sign stands right before `at`. A hyphen after a word or number is a range.
+priv fn is_negative(text: str, at: u64) -> bool {
+    if text[0..at].ends_with("\u{2212}") { return true }
+    if at == 0 || text.byte(at - 1) != '-' { return false }
+    at == 1 || !(is_word(text.byte(at - 2)) || text.byte(at - 2) == '-')
+}
+
+/// True when the number ending at `end` runs into a letter, a percent sign or a word like "million".
+priv fn has_unit(text: str, end: u64) -> bool {
+    if end < text.len() && is_word(text.byte(end)) { return true }
+    let start = end
+    while start < text.len() && text.byte(start) == ' ' { start = start + 1 }
+    if start < text.len() && text.byte(start) == '%' { return true }
+    let stop = start
+    while stop < text.len() && is_word(text.byte(stop)) { stop = stop + 1 }
+    let word = std.text.ascii_lower_str(text[start..stop].clone())
+    for unit in LARGE_UNITS {
+        if word == unit { return true }
+    }
+    false
+}
+
+priv fn is_digit(b: u8) -> bool { b >= '0' && b <= '9' }
+
+priv fn is_word(b: u8) -> bool {
+    is_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}

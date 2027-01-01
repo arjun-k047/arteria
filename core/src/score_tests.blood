@@ -1,0 +1,117 @@
+namespace arteria.core
+
+fn number(cents: u64) -> Check { Check.Number { expected_cents: cents, must_cite: [] } }
+fn passes(check: Check, answer: str) -> bool { score(check, answer) == Verdict.Pass }
+
+test "amounts are read from ordinary sentences" {
+    assert amounts("It is **$$14,600**, up from $$ 13,850.50 (or 900).") == [1_460_000u64, 1_385_050, 90_000]
+    assert amounts("Between $$100-$$200.") == [10_000u64, 20_000]
+    assert amounts("$$14,600.") == [1_460_000u64]
+}
+
+test "numbers that are not exact dollar amounts are skipped" {
+    assert amounts("12% of $$1.5 million, 2 billion, 3k, $$4M") == []
+    assert amounts("p501, 1040EZ, 1.2.3, 1,23, $$5.125") == []
+    assert amounts("-$$14,600 and -7 and $$-3") == []
+    assert amounts("") == []
+}
+
+test "a number check wants the exact amount" {
+    assert passes(number(1_460_000), "The deduction is $$14,600.00.")
+    assert passes(number(1_460_000), "14600")
+    assert score(number(1_460_000), "It is $$14,601.") == Verdict.Fail { note: "expected $$14,600.00, found $$14,601.00" }
+    assert score(number(1_460_000), "No idea.") == Verdict.Fail { note: "expected $$14,600.00, found no amount" }
+}
+
+test "a number check wants every citation as a whole word" {
+    let check = Check.Number { expected_cents: 100, must_cite: ["p501", "Table 7"] }
+    assert passes(check, "$$1 (see P501, table 7).")
+    assert score(check, "$$1, see p5012 and table 7") == Verdict.Fail { note: "missing citation p501" }
+}
+
+test "contains ignores case and line breaks but not word edges" {
+    let check = Check.Contains { text: "April 15" }
+    assert passes(check, "Due APRIL\n  15, as usual.")
+    assert !passes(check, "April 150")
+    assert !passes(check, "")
+    assert passes(Check.Contains { text: "15" }, "150 then 15")
+    assert passes(Check.Contains { text: "(c)" }, "501(c)(3)")
+    assert passes(Check.Contains { text: "café" }, "Le café.")
+}
+
+test "a pattern may match anywhere unless it is anchored" {
+    assert passes(Check.Pattern { regex: "Form \\d{4}" }, "Use Form 1040 here")
+    assert !passes(Check.Pattern { regex: "^Form \\d{4}$" }, "Use Form 1040 here")
+    assert !passes(Check.Pattern { regex: "form" }, "Form")
+    assert passes(Check.Pattern { regex: "(?i)form" }, "Form")
+    assert !passes(Check.Pattern { regex: "(" }, "(")
+}
+
+test "a long hostile answer does not stall a pattern" {
+    let answer = ""
+    for _ in 0..20_000 { answer.push("a") }
+    assert !passes(Check.Pattern { regex: "^(a+)+$" }, "${answer}!")
+}
+
+test "abstaining means saying so and giving no dollar amount" {
+    assert passes(Check.Abstain, "I can't determine that from Publication 501.")
+    assert passes(Check.Abstain, "The sources do not say; I don\u{2019}t know.")
+    assert !passes(Check.Abstain, "I'm not sure, but it is $$14,600.")
+    assert !passes(Check.Abstain, "It is the standard deduction.")
+    assert !passes(Check.Abstain, "")
+}
+
+test "a rubric never passes without a judge" {
+    assert score(Check.Rubric { lines: ["is polite"], must_cite: [] }, "Thank you") is .JudgeBroke { .. }
+}
+
+/// Spells `cents` in one of the ways an answer might.
+fn spell(mut t: std.Tape, cents: u64) -> str {
+    let plain = format_cents(cents)
+    let bare = plain[1..plain.len()].clone()
+    let styles = [plain.clone(), "$$ $bare", bare.clone(), bare.replace(",", ""), "**$plain**", "($plain)", "USD $bare"]
+    styles[t.pick(styles.len())].clone()
+}
+
+/// A line of arbitrary printable text with the digits taken out.
+fn line_without_numbers(mut t: std.Tape) -> str {
+    let out = ""
+    for c in t.ascii(40).chars() {
+        let code: u32 = c
+        if code >= 32 && !(code >= 48 && code <= 57) { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+test "every spelling of an amount is found" (seed: u64, mut t: std.Tape) {
+    let cents = t.pick(1_000_000_000_000)
+    let text = spell(mut t, cents)
+    for answer in [text.clone(), "It is $text.", "It is $text, I think", "$text\n", "Is it $text?"] {
+        assert passes(number(cents), answer)
+    }
+}
+
+test "a different amount never passes" (seed: u64, mut t: std.Tape) {
+    let cents = t.pick(1_000_000_000_000)
+    let other = cents + 1 + t.pick(1_000_000)
+    let text = spell(mut t, other)
+    assert !passes(number(cents), "It is $text.")
+}
+
+test "adding lines with no numbers never flips a pass to a fail" (seed: u64, mut t: std.Tape) {
+    let cents = t.pick(1_000_000_000)
+    let amount = spell(mut t, cents)
+    let before = line_without_numbers(mut t)
+    let after = line_without_numbers(mut t)
+    let cited = Check.Number { expected_cents: cents, must_cite: ["p501"] }
+    assert passes(cited, "It is $amount (p501)")
+    assert passes(cited, "$before\nIt is $amount (p501)\n$after")
+    assert passes(Check.Contains { text: "April 15" }, "$before\nApril 15\n$after")
+}
+
+test "any text at all gets a verdict, and the same one twice" (seed: u64, mut t: std.Tape) {
+    let answer = t.utf8(200)
+    for check in [number(t.pick(10_000)), Check.Contains { text: "a" }, Check.Pattern { regex: "\\d+" }, Check.Abstain] {
+        assert score(check, answer) == score(check, answer)
+    }
+}
