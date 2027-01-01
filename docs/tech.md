@@ -97,6 +97,8 @@ reads as `Slower`. Use a paired test on the cases whose result changed.
 
 - An answer that names the right amount and a wrong one still passes `Number`. "Not $14,600 but
   $13,850" passes for 14,600.
+  **Decision, 1 January 2027:** this rule stays for now. Revisit it in Phase 3, when there are real answers
+  to judge it by.
 - Amounts must be exact. `$1.5 million`, `12%`, `-$5` and `p501` are not read as money.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so

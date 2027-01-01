@@ -101,10 +101,10 @@ gate is met. No network calls were made.
 | Purity test | covers all 14 public functions |
 | Four deliberately broken versions of the code | each made tests fail |
 
-## To decide
+## Decided
 
 `Number` passes if the right amount appears anywhere, so "not $14,600 but $13,850" passes for 14,600.
-A stricter rule would fail correct answers that also mention last year's figure.
+This rule stays for now and is revisited in Phase 3, once there are real answers to judge it by.
 
 ## Changes for Phase 2
 
