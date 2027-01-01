@@ -1,0 +1,92 @@
+namespace arteria.offline.handcheck
+
+fn judged(run: u64, answer: str, reply: str) -> str {
+    let shown = arteria.model.Exhibit { question: "why?", rubric: ["Says <why>"], answer: answer.clone() }
+    (arteria.model.Entry {
+        case_id: "a",
+        run,
+        model: "secret-judge",
+        prompt_id: "judge@1",
+        question: std.json.encode(shown),
+        latency_ms: 1,
+        text: reply.clone(),
+    }).to_line()
+}
+
+fn write_tape() needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out = judged(1, "one <script>alert(1)</script>", "{\"pass\": true, \"reason\": \"kept secret\"}")
+    out.push(judged(2, "two", "{\"pass\": false, \"reason\": \"kept secret\"}"))
+    out.push(judged(3, "three", "{\"pass\": true, \"reason\": \"kept secret\"}"))
+    out.push(judged(4, "four", "no idea"))
+    std.sys.write_text("j.jsonl", out)?
+}
+
+fn sheet(count: u64, seed: u64) -> Handcheck {
+    Handcheck { judgements: ["j.jsonl"], count, seed, out: .Some("s.html"), marks: .None }
+}
+
+fn marking() -> Handcheck {
+    Handcheck { judgements: ["j.jsonl"], count: 3, seed: 1, out: .None, marks: .Some("m.json") }
+}
+
+fn id_of(html: str) -> str {
+    html.split("data-sheet=\"")[1].split("\"")[0].clone()
+}
+
+test "the page shows every picked answer, safely, and gives nothing away" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        write_tape()?
+        assert run(sheet(3, 1)) == 0
+        let html = std.sys.Fs.read_text("s.html")?
+        assert html.split("<section>").len() == 4
+        assert html.contains("one &lt;script&gt;alert(1)&lt;/script&gt;")
+        assert html.contains("Says &lt;why&gt;")
+        assert !html.contains("kept secret") && !html.contains("secret-judge")
+    }
+}
+
+test "the seed decides the sheet" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        write_tape()?
+        let seen: Set<str> = Set.new()
+        for seed in 0..12u64 {
+            assert run(sheet(3, seed)) == 0
+            let first = std.sys.Fs.read_text("s.html")?
+            assert run(sheet(3, seed)) == 0
+            assert std.sys.Fs.read_text("s.html")? == first
+            let _ = seen.insert(id_of(first))
+        }
+        assert seen.len() > 1
+    }
+}
+
+test "marks are compared with the judge" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        write_tape()?
+        assert run(sheet(3, 1)) == 0
+        let id = id_of(std.sys.Fs.read_text("s.html")?)
+        std.sys.write_text("m.json", "{\"sheet\":\"$id\",\"marks\":[{\"item\":1,\"pass\":false},{\"item\":2,\"pass\":false},{\"item\":3,\"pass\":false}]}")?
+        assert run(marking()) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("1 of 3 agree. The judge passed 2, 2 of them wrongly by your marks.\n")
+    }
+}
+
+test "unfinished marks, marks for another sheet and too few answers are refused" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        write_tape()?
+        assert run(sheet(3, 1)) == 0
+        let id = id_of(std.sys.Fs.read_text("s.html")?)
+        for text in [
+            "{\"sheet\":\"$id\",\"marks\":[{\"item\":1,\"pass\":true}]}",
+            "{\"sheet\":\"$id\",\"marks\":[{\"item\":1,\"pass\":true},{\"item\":1,\"pass\":true},{\"item\":2,\"pass\":true}]}",
+            "{\"sheet\":\"$id\",\"marks\":[{\"item\":1,\"pass\":true},{\"item\":2,\"pass\":true},{\"item\":4,\"pass\":true}]}",
+            "{\"sheet\":\"0\",\"marks\":[{\"item\":1,\"pass\":true},{\"item\":2,\"pass\":true},{\"item\":3,\"pass\":true}]}",
+            "marks",
+        ] {
+            std.sys.write_text("m.json", text)?
+            assert run(marking()) == 2
+        }
+        assert run(sheet(4, 1)) == 2
+        assert run(Handcheck { out: .None, ..sheet(3, 1) }) == 2
+    }
+}

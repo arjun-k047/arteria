@@ -39,7 +39,7 @@ fn outcome(suite: str, cassette: str) -> (u8, str, str) needs { std.sys.Fs } fai
     std.sys.write_text("s.toml", suite)?
     std.sys.write_text("c.jsonl", cassette)?
     provide { std.sys.Stdio.Capture } {
-        let code = run(Regrade { suite: "s.toml", cassette: "c.jsonl", out: .Some("r.json") })
+        let code = run(Regrade { suite: "s.toml", cassette: "c.jsonl", judgements: .None, out: .Some("r.json") })
         (code, std.sys.Stdio.Capture.stdout_text()?, std.sys.Stdio.Capture.stderr_text()?)
     }
 }

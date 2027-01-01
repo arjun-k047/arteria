@@ -1,0 +1,228 @@
+/// `arteria-handcheck`: a blind check of the judge by a person.
+///
+/// With `--out` it picks judged answers at random and writes a page to mark them on. The page does not
+/// contain the judge's verdicts. With `--marks` it compares the saved marks with the judge. Both must be
+/// given the same cassettes, count and seed.
+namespace arteria.offline.handcheck
+
+@derive(cli.Command)
+pub struct Handcheck {
+    @cli.Command(positional: true, help: "Cassettes of the judge's replies")
+    judgements: Vec<str>,
+    @cli.Command(help: "How many answers to check", default: "20")
+    count: u64,
+    @cli.Command(help: "Picks which answers", default: "1")
+    seed: u64,
+    @cli.Command(help: "Write the page here")
+    out: Option<str>,
+    @cli.Command(help: "Marks saved from the page")
+    marks: Option<str>,
+}
+
+/// One answer on the sheet, with the judge's verdict.
+pub struct Item {
+    pub exhibit: arteria.model.Exhibit,
+    pub passed: bool,
+    pub reason: str,
+}
+
+@derive(std.Json, Copy)
+pub struct Mark { pub item: u64, pub pass: bool }
+
+@derive(std.Json)
+pub struct Marks { pub sheet: str, pub marks: Vec<Mark> }
+
+struct Unusable { detail: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<Handcheck>("arteria-handcheck", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 when the page was written or the marks compared, 2 when they could not be.
+pub fn run(flags: Handcheck) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        if (flags.out is .None) == (flags.marks is .None) { fail Unusable { detail: "give either --out or --marks" } }
+        let pool: Vec<Item> = []
+        for path in flags.judgements { pool.append_move(read_items(path)?) }
+        if flags.count == 0 || pool.len() < flags.count {
+            fail Unusable { detail: "${flags.count} answers asked for, ${pool.len()} judged answers found" }
+        }
+        let items = pick(move pool, flags.count, flags.seed)
+        if flags.out is .Some(path) {
+            std.sys.write_text(path, page(items))?
+            std.sys.Stdio.write_out("${items.len()} answers to check in $path\n")?
+        }
+        if flags.marks is .Some(path) { std.sys.Stdio.write_out(compare(items, read_marks(path, items)?))? }
+        0
+    } catch {
+        Unusable { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+/// The readable judgements in a cassette. Unreadable ones have no verdict to check.
+priv fn read_items(path: str) -> Vec<Item> needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    let tape = match move arteria.model.parse_cassette(read_file(path)?) {
+        .Ok(tape) => tape,
+        .Err(e) => { fail Unusable { detail: "$path: line ${e.line}: ${e.problem}" } }
+    }
+    let out: Vec<Item> = []
+    for e in tape.entries {
+        let shown: Option<arteria.model.Exhibit> = try std.json.decode<arteria.model.Exhibit>(e.question)
+        let .Some(exhibit) = shown else { fail Unusable { detail: "$path: case ${e.case_id} was not asked of a judge" } }
+        match arteria.core.read_judgement(e.text) {
+            .Pass => out.push(Item { exhibit: exhibit.clone(), passed: true, reason: "" }),
+            .Fail { note } => out.push(Item { exhibit: exhibit.clone(), passed: false, reason: note.clone() }),
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn read_marks(path: str, items: Vec<Item>) -> Marks needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    let parsed: Option<Marks> = try std.json.decode<Marks>(read_file(path)?)
+    let .Some(m) = parsed else { fail Unusable { detail: "$path: not a file of marks" } }
+    if m.sheet != sheet_id(items) { fail Unusable { detail: "$path: the marks are for another sheet" } }
+    let seen: Set<u64> = Set.new()
+    for mark in m.marks {
+        if mark.item < 1 || mark.item > items.len() || !seen.insert(mark.item) {
+            fail Unusable { detail: "$path: item ${mark.item} is out of range or marked twice" }
+        }
+    }
+    if seen.len() != items.len() { fail Unusable { detail: "$path: ${seen.len()} of ${items.len()} items are marked" } }
+    m.clone()
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail Unusable { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+}
+
+priv fn pick(move pool: Vec<Item>, count: u64, seed: u64) -> Vec<Item> {
+    let rng = std.rand.seeded(seed)
+    rng.shuffle(mut pool)
+    pool.truncate(count)
+    pool
+}
+
+/// Changes with the answers on the sheet or their order.
+priv fn sheet_id(items: Vec<Item>) -> str {
+    let all = ""
+    for item in items { all.push(std.json.encode(item.exhibit)) }
+    std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(all)), 16)
+}
+
+/// Agreement, and each answer where the person and the judge differ.
+pub fn compare(items: Vec<Item>, m: Marks) -> str {
+    let agreed: u64 = 0
+    let judge_passes: u64 = 0
+    let lenient: u64 = 0
+    let out = ""
+    for i in 0..items.len() {
+        if items[i].passed { judge_passes = judge_passes + 1 }
+        for mark in m.marks {
+            if mark.item != i + 1 { continue }
+            if mark.pass == items[i].passed {
+                agreed = agreed + 1
+            } else if items[i].passed {
+                lenient = lenient + 1
+                out.push("${i + 1}: you failed it, the judge passed it\n")
+            } else {
+                out.push("${i + 1}: you passed it, the judge failed it: ${items[i].reason}\n")
+            }
+        }
+    }
+    out.push("$agreed of ${items.len()} agree. The judge passed $judge_passes, $lenient of them wrongly by your marks.\n")
+    out
+}
+
+priv fn escaped(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;")
+}
+
+/// The page to mark. It names no model and holds no verdict.
+pub fn page(items: Vec<Item>) -> str {
+    let out = PAGE_START.replace("SHEET_ID", sheet_id(items))
+    for i in 0..items.len() {
+        let n = i + 1
+        let e = items[i].exhibit.clone()
+        out.push("<section><h2>$n. ${escaped(e.question)}</h2>\n<h3>Answer</h3><pre>${escaped(e.answer)}</pre>\n<h3>It must meet every line</h3><ul>")
+        for line in e.rubric { out.push("<li>${escaped(line)}</li>") }
+        out.push("</ul>\n<fieldset><legend>Your mark for answer $n</legend>")
+        out.push("<label><input type=\"radio\" name=\"m$n\" value=\"pass\"> Pass</label>")
+        out.push("<label><input type=\"radio\" name=\"m$n\" value=\"fail\"> Fail</label></fieldset></section>\n")
+    }
+    out.push(PAGE_END)
+    out
+}
+
+const PAGE_START: str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Judge check</title>
+<style>
+  body { background: #2b2b2b; color: #fff; font: 17px/1.55 system-ui, sans-serif; max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 7rem; }
+  h1 { font-size: 1.6rem; margin: 0 0 .5rem; }
+  h2 { font-size: 1.15rem; margin: 0 0 1rem; }
+  h3 { font-size: .95rem; margin: 1rem 0 .3rem; }
+  section { border-top: 1px solid #666; padding: 1.5rem 0; }
+  pre { background: #383838; border-radius: 6px; padding: .8rem 1rem; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+  ul { margin: 0; padding-left: 1.3rem; }
+  fieldset { border: 1px solid #888; border-radius: 6px; margin: 1.2rem 0 0; padding: .4rem 1rem .7rem; }
+  label { display: inline-block; padding: .4rem 1.6rem .4rem 0; cursor: pointer; }
+  input { width: 1.1rem; height: 1.1rem; accent-color: #fff; vertical-align: -.15rem; }
+  footer { position: fixed; inset: auto 0 0; background: #1e1e1e; border-top: 1px solid #666; padding: .8rem 1rem; display: flex; gap: 1rem; align-items: center; justify-content: center; }
+  button { background: #fff; color: #222; border: 0; border-radius: 6px; font: inherit; font-weight: 600; padding: .5rem 1.1rem; cursor: pointer; }
+  button:disabled { background: #777; color: #ddd; cursor: default; }
+  :focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+</style>
+</head>
+<body data-sheet="SHEET_ID">
+<h1>Judge check</h1>
+<p>Mark each answer yourself. It passes only if it meets every line under it. The judge's own verdicts are not on this page. Your marks are kept in this browser until you save them.</p>
+"#
+
+const PAGE_END: str = r#"<footer><span id="count" role="status"></span><button id="save" disabled>Save marks</button></footer>
+<script>
+  const sheet = document.body.dataset.sheet, key = "arteria-" + sheet;
+  const total = document.querySelectorAll("section").length;
+  let marks = {};
+  try { marks = JSON.parse(localStorage.getItem(key)) || {}; } catch (e) {}
+  function show() {
+    const n = Object.keys(marks).length;
+    document.getElementById("count").textContent = n + " of " + total + " marked";
+    document.getElementById("save").disabled = n < total;
+  }
+  for (const input of document.querySelectorAll("input")) {
+    const item = input.name.slice(1);
+    input.checked = marks[item] === input.value;
+    input.addEventListener("change", () => {
+      marks[item] = input.value;
+      try { localStorage.setItem(key, JSON.stringify(marks)); } catch (e) {}
+      show();
+    });
+  }
+  document.getElementById("save").addEventListener("click", () => {
+    const list = Object.keys(marks).map(Number).sort((a, b) => a - b).map(item => ({ item, pass: marks[item] === "pass" }));
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([JSON.stringify({ sheet, marks: list })], { type: "application/json" }));
+    link.download = "marks.json";
+    link.click();
+  });
+  show();
+</script>
+</body>
+</html>
+"#
