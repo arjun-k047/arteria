@@ -1,0 +1,60 @@
+/// `arteria ping`: one small question, to show that the key, the network and the model work.
+namespace arteria
+
+const KEY_NAME: str = "NVIDIA_API_KEY"
+
+@derive(cli.Command)
+pub struct Ping {
+    @cli.Command(help: "Model to ask")
+    model: str,
+    @cli.Command(help: "File with a line NVIDIA_API_KEY=...")
+    key_file: str,
+}
+
+/// Asks the model to say ok and prints the status and answer. Answers the exit code.
+pub fn ping(flags: Ping) -> u8 needs { std.sys.Fs, std.sys.Stdio, http.Client } fails { std.sys.IoError, std.Malformed } {
+    let .Some(key) = find_key(std.sys.Fs.read_text(flags.key_file)?) else {
+        std.sys.Stdio.eprintln("arteria: no $KEY_NAME in the key file")
+        return 1
+    }
+    let question = arteria.model.Ask { model: flags.model.clone(), prompt: "Reply with the word ok" }
+    provide { http.Client.Bearer(move key), arteria.nim.Nim } {
+        match try arteria.model.Model.ask(question) {
+            .Ok(answer) => {
+                std.sys.Stdio.write_out("200 ${answer.text.trim()}\n")?
+                0
+            }
+            .Err(e) => {
+                std.sys.Stdio.eprintln("arteria: ${explain(e)}")
+                1
+            }
+        }
+    }
+}
+
+priv fn explain(e: arteria.model.ModelError) -> str {
+    match e {
+        .Refused { status } => "the provider replied with status $status",
+        .Broken { detail } => detail.clone(),
+        .NoAnswer { .. } => "no answer",
+        .NotRecorded { detail } => "the answer was not saved: $detail",
+    }
+}
+
+/// Finds the key in the text of an env file. Allows `export` and matching quotes.
+priv fn find_key(text: str) -> Option<str> {
+    for line in text.lines() {
+        let entry = line.trim()
+        if entry.starts_with("export ") { entry = entry[7..entry.len()].trim() }
+        if entry.starts_with("$KEY_NAME=") {
+            let value = entry[KEY_NAME.len() + 1..entry.len()].trim()
+            for quote in ["\"", "'"] {
+                if value.len() >= 2 && value.starts_with(quote) && value.ends_with(quote) {
+                    value = value[1..value.len() - 1].clone()
+                }
+            }
+            return if value.is_empty() { .None } else { .Some(value) }
+        }
+    }
+    .None
+}

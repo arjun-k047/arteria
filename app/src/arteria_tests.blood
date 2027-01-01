@@ -1,0 +1,68 @@
+namespace arteria
+
+/// The flags `arteria run` will take, kept here to show the derive reads them.
+@derive(cli.Command)
+struct RunFlags {
+    @cli.Command(help: "Suite file")
+    suite: str,
+    @cli.Command(help: "Times to ask each case", default: "3")
+    runs: u64,
+}
+
+test "derived flags parse into a struct" {
+    let flags = cli.parse<RunFlags>(["--suite", "suites/tax.toml", "--runs", "5"])?
+    assert flags.suite == "suites/tax.toml"
+    assert flags.runs == 5
+    assert cli.parse<RunFlags>(["--suite", "a.toml"])?.runs == 3
+}
+
+test "a missing or malformed flag is a usage error" {
+    assert (try cli.parse<RunFlags>(["--runs", "5"])) is .Err(_)
+    assert (try cli.parse<RunFlags>(["--suite", "a", "--runs", "many"])) is .Err(_)
+}
+
+test "an environment variable is read through std.sys.Env" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("ARTERIA_KEY_FILE", "/keys/nvidia.env")
+        assert std.sys.Env.var("ARTERIA_KEY_FILE") == Option.Some("/keys/nvidia.env")
+        assert std.sys.Env.var("ARTERIA_MISSING") is .None
+    }
+}
+
+test "the key is found among other lines, with or without quotes" {
+    assert find_key("# note\nOTHER=1\nNVIDIA_API_KEY=abc\n") == Option.Some("abc")
+    assert find_key("export NVIDIA_API_KEY=\"abc\"\n") == Option.Some("abc")
+    assert find_key("NVIDIA_API_KEY='abc'") == Option.Some("abc")
+    assert find_key("NVIDIA_API_KEY=\n") is .None
+    assert find_key("OTHER=abc") is .None
+}
+
+fn flags() -> Ping { Ping { model: "nvidia/test", key_file: "key.env" } }
+
+test "ping prints the status and the answer, never the key" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.write_text("key.env", "NVIDIA_API_KEY=test-key\n")?
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+        assert ping(flags())? == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == "200 ok\n"
+        assert http.ClientStubCtrl.requests()[0].headers.get("authorization") == Option.Some("Bearer test-key")
+    }
+}
+
+test "ping reports a refused key without echoing it" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.write_text("key.env", "NVIDIA_API_KEY=test-key\n")?
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 401, "bad key test-key")
+        assert ping(flags())? == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? == "arteria: the provider replied with status 401\n"
+    }
+}
+
+test "ping stops before the network when the file has no key" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        std.sys.write_text("key.env", "OTHER=1\n")?
+        assert ping(flags())? == 1
+        assert http.ClientStubCtrl.request_count() == 0
+    }
+}

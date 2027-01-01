@@ -1,2 +1,32 @@
+/// The `arteria` program.
 namespace arteria
-pub fn main() {}
+
+/// A small LLM eval runner.
+@derive(cli.Command)
+@cli.Command(name: "arteria")
+pub enum Command {
+    /// Ask a model to say ok.
+    Ping(Ping),
+}
+
+pub fn main() -> u8 {
+    provide {
+        std.sys.Host, std.tasks.PoolTasks, http.DnsLookup, http.Client.Live, tls.awslc.Sys, tls.awslc.Live
+    } {
+        try {
+            match cli.parse<Command>(std.os.args())? {
+                .Ping(flags) => ping(flags)?,
+            }
+        } catch {
+            std.sys.IoError { path, kind } => {
+                std.sys.Stdio.eprintln("arteria: $path: $kind")
+                1
+            }
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("arteria: the key file is not UTF-8")
+                1
+            }
+            usage => cli.report(usage),
+        }
+    }
+}
