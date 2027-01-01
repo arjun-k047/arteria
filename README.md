@@ -23,8 +23,9 @@ this suite. [results/tax/report.md](results/tax/report.md) has every case.
 ## Limits
 
 - The suite is small and covers one topic. Differences of a few answers mean little.
-- The judge is weakly tested. A person marked 20 of its verdicts blind and agreed on 19, but only one of those
-  answers was a fail. It passed all 36 answers that should decline, so nothing shows it would catch a bad one.
+- The judge is lightly tested. It failed all 24 bad answers written to test it and passed all 12 good ones, but
+  those are clear cases. A person marked 20 of its real verdicts blind and agreed on 19. At least one other
+  verdict looks too generous.
 - The judge is made by NVIDIA, and so is one of the two models it grades.
 - The ATO site refuses automated downloads, so most expected values came from a web search limited to ato.gov.au.
   They are for 2026-27 and need checking each July.
@@ -65,10 +66,17 @@ build/arteria run --suite suites/tax.toml --model MODEL --prompt prompts/v1.txt 
 ```
 
 A stopped run continues when you run the same command again. Git ignores everything in `cassettes/` except
-`cassettes/tax/`.
+`cassettes/tax/` and `cassettes/judge/`.
+
+To grade the saved answers in a browser, and see what an edit to a question or check would change:
+
+```sh
+scripts/build-page.sh           # needs wasm-ld, which a Rust toolchain includes
+xdg-open build/arteria.html     # one file, works offline
+```
 
 To accept new recordings or a changed grader, run `scripts/check-recordings.sh --accept`, then review the change
-to `results/tax`.
+to `results/`.
 
 ## Layout
 
@@ -77,7 +85,9 @@ to `results/tax`.
 | `core/` | checks, grading and comparison |
 | `model/`, `runner/` | the model and judge services, and the code that runs a suite |
 | `live/`, `nim/`, `app/` | recording, limits, the NVIDIA client and the `arteria` program |
-| `offline/` | `arteria-regrade`, `arteria-compare`, `arteria-report`, `arteria-handcheck` |
+| `offline/` | `arteria-regrade`, `arteria-compare`, `arteria-report`, `arteria-handcheck`, `arteria-judgecheck`, `arteria-page` |
+| `web/` | the page, and the grader as WebAssembly |
 | `suites/`, `prompts/` | questions and prompts |
 | `cassettes/tax/`, `results/tax/` | recorded answers, and the results CI compares with |
+| `suites/judge/`, `cassettes/judge/` | the answers written to test the judge, and its replies |
 | `docs/tech.md` | how it works in detail |

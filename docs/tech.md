@@ -9,11 +9,12 @@ Checked with Blood 0.0.29, Clang 23.1.7 and Arch Linux on 1 January 2027. The to
 |---|---|---|---|
 | `core/` | `arteria.core` | none | cents, checks, suites, scorers, reading a judge's reply, results |
 | `model/` | `arteria.model` | none | `Model` and `Judge` services, cassettes; Script, Replay, Cache and Judge.By layers |
-| `runner/` | `arteria.runner` | none | `run_suite` |
+| `runner/` | `arteria.runner` | none | `run_suite`, `try_judge`, `regrade` |
 | `live/` | `arteria.live` | Fs, Clock | Record, Limit, Retry and Budget layers |
 | `nim/` | `arteria.nim` | Net, Clock, Random, Fs, Scheduler, Process | `Nim` layer |
 | `app/` | `arteria` | the above, Env, Stdio | the `arteria` program |
-| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade`, `arteria-compare`, `arteria-report` and `arteria-handcheck` programs |
+| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade`, `arteria-compare`, `arteria-report`, `arteria-handcheck`, `arteria-judgecheck` and `arteria-page` programs |
+| `web/` | `arteria.web` | none | `grade`, the function the page calls, and `page.html` |
 
 - `offline` depends only on `core`, `model` and `runner`, and none of those has any capability. Replay
   takes a cassette that is already parsed, so it needs no files; the program reads them.
@@ -52,7 +53,7 @@ Two things cover that case:
    `scripts/check-purity.sh` can: it lists the public functions and fails on a missing one, or on any
    that has `needs`. CI runs it.
 
-`compare` and `regrade` live in `arteria.offline`, which has no `.Net`. They provide `SystemFs`,
+The programs that grade live in `arteria.offline`, which has no `.Net`. They provide `SystemFs`,
 `SystemEnv` and `SystemStdio` one by one, because `std.sys.Host` includes the network.
 
 ## Answers
@@ -128,8 +129,8 @@ JSON lines, one answer per case and run: `case_id`, `run`, `model`, `prompt_id`,
 - `prompt_id(name, instructions)` adds a hash of the text, so an edited prompt gets a new name.
 - A failed ask is not saved. When regraded it is unanswered again, with a different reason.
 - The number of runs is the highest one in the cassette.
-- Test cassettes are in `tests/fixtures/`. Git ignores `cassettes/`, except the final recordings in
-  `cassettes/tax/`.
+- Test cassettes are in `tests/fixtures/`. Git ignores `cassettes/`, except `cassettes/tax/` and
+  `cassettes/judge/`.
 
 ## Verdicts without an answer
 
@@ -143,11 +144,15 @@ the summary counts it apart from wrong answers.
   output.
 - `scripts/check-recordings.sh`: grades `cassettes/tax/`, compares each run with `results/tax/` and writes the
   report. It fails when a case that passed every run no longer does, and when `results/tax/report.md` is not
-  what the recordings give, which also catches a removed recording. `--accept` replaces `results/tax/`.
+  what the recordings give, which also catches a removed recording. It then counts the judge's verdicts on the hand-written answers and compares them with
+  `results/judge.txt`. `--accept` replaces both.
+- `scripts/check-page.mjs`: grades every recording with the WebAssembly inside `build/arteria.html` and fails unless
+  the verdicts and summaries equal the ones above, byte for byte. Run `check-recordings.sh` and `build-page.sh`
+  first. It needs Node.
 
 ## CI
 
-`.github/workflows/check.yml` runs `blood check`, `blood test` and the three scripts on every push.
+`.github/workflows/check.yml` runs `blood check`, `blood test` and the scripts above on every push.
 
 - It has read access to the repository and no secrets. The programs that grade cannot reach the network.
 - The Blood archive is pinned by version and SHA-256, and each action by commit. When `toolchain` in
@@ -182,6 +187,27 @@ the summary counts it apart from wrong answers.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so
   is one that disappears from the new results.
+
+## Testing the judge
+
+`suites/judge/planted.toml` holds 36 answers to the 6 rubric cases, each marked good or bad. `arteria judge` shows
+them to a judge and saves its replies. `arteria-judgecheck` counts the saved replies again, offline. The judge's
+prompt is part of each saved reply, so changing it means asking again: 36 calls.
+
+## The page
+
+`scripts/build-page.sh` writes `build/arteria.html`, one file with the grader, the suite and the recordings in it.
+
+- The grader is `arteria.web.grade`, built for `wasm32-unknown-unknown`. It calls the same `arteria.runner.regrade`
+  as `arteria-regrade`, and the module imports nothing.
+- `grade` takes three UTF-8 inputs and a buffer, and returns the length of its JSON reply. If the buffer is too small
+  it writes nothing, and the page calls again with more room.
+- The page's content policy blocks every request. Only the source links leave it, when clicked.
+- Editing a question or rubric makes the saved answer or judge reply out of date, so that case shows no answer or
+  no judgement instead of an old grade. Editing an expected value regrades fully.
+- `#nemotron-v1` at the end of the address opens that recording.
+- Blood needs `wasm-ld`. The script looks at `BLOOD_WASM_LD`, then `PATH`, then the Rust toolchain.
+- A package that exports a C symbol must list it: `ffi: Ffi { symbols: ["grade"] }`.
 
 ## Running
 

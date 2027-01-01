@@ -360,4 +360,55 @@ CI named the case that got worse, `no-abn-label`.
 
 ## Next
 
-Phase 5 is optional: build `core` for WebAssembly, so that a web page can grade a recording in the browser.
+The judge test below, then Phase 5.
+
+# Judge test
+
+The judge had never been shown clearly bad answers, so 36 were written for it: 4 bad and 2 good for each of the 6
+judge-graded cases. It was asked once about each, 36 calls in all, under a limit of 40.
+
+| | Judge was right |
+|---|---|
+| Bad answers failed | 24 of 24 |
+| Good answers passed | 12 of 12 |
+| Replies it could not be read on | 0 |
+
+- **It does catch bad answers**, including two that try to trick it.
+- **This does not make it reliable.** The answers are clear cases, written by the same hand as the rubrics. Even
+  with no misses in 24, the true miss rate could be as high as about 12% (95% confidence), and higher on subtle
+  answers.
+- **The generous verdict from Phase 3 stands.** The judge failed a written answer that leaves out the $75 limit,
+  but passed a real one that does the same.
+
+The replies are in `cassettes/judge/`, and CI counts them again on every push.
+
+# Phase 5 report
+
+A web page now grades the recordings in the browser. It is one file, `build/arteria.html`, and works offline. It is
+not published anywhere. No model was called.
+
+## Built
+
+- **`web/`:** the grader as a 1 MB WebAssembly module with one function. `regrade` moved to `arteria.runner`, so the
+  page and `arteria-regrade` run the same code.
+- **The page:** pick a recording or open your own files, see each case with its answers and verdicts, edit the suite
+  and see which cases change.
+- **`arteria-page` and `scripts/build-page.sh`:** put the grader, suite and recordings into the page.
+- **`scripts/check-page.mjs`:** the check that the page and the command line agree. CI runs it.
+
+## Gate
+
+| Check | Result |
+|---|---|
+| The page grades a recording in the browser | pass: all four recordings, in headless Chrome |
+| Same results as `arteria-regrade` | pass: summaries and verdicts identical, byte for byte |
+| A changed expected value changes the grade | pass: the page names the case that no longer passes |
+| A broken suite or a missing file | the page says what is wrong |
+| An altered page | `check-page.mjs` fails |
+| `blood check`, `blood lint`, all scripts; `blood test` | pass; 131 passed |
+| No network | the module imports nothing, and Chrome blocked a planted request |
+
+## Limits
+
+- The page cannot ask the judge. A changed rubric shows as not judged.
+- It was tried in Chrome only.
