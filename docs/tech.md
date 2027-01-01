@@ -13,7 +13,7 @@ Checked with Blood 0.0.29, Clang 23.1.7 and Arch Linux on 1 January 2027. The to
 | `live/` | `arteria.live` | Fs, Clock | Record, Limit, Retry and Budget layers |
 | `nim/` | `arteria.nim` | Net, Clock, Random, Fs, Scheduler, Process | `Nim` layer |
 | `app/` | `arteria` | the above, Env, Stdio | the `arteria` program |
-| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade`, `arteria-compare` and `arteria-handcheck` programs |
+| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade`, `arteria-compare`, `arteria-report` and `arteria-handcheck` programs |
 
 - `offline` depends only on `core`, `model` and `runner`, and none of those has any capability. Replay
   takes a cassette that is already parsed, so it needs no files; the program reads them.
@@ -50,7 +50,7 @@ Two things cover that case:
    `model/src/purity_tests.blood` does the same for `model`.
 2. `blood check` cannot know that a new function is missing from that test.
    `scripts/check-purity.sh` can: it lists the public functions and fails on a missing one, or on any
-   that has `needs`. CI must run it.
+   that has `needs`. CI runs it.
 
 `compare` and `regrade` live in `arteria.offline`, which has no `.Net`. They provide `SystemFs`,
 `SystemEnv` and `SystemStdio` one by one, because `std.sys.Host` includes the network.
@@ -128,7 +128,8 @@ JSON lines, one answer per case and run: `case_id`, `run`, `model`, `prompt_id`,
 - `prompt_id(name, instructions)` adds a hash of the text, so an edited prompt gets a new name.
 - A failed ask is not saved. When regraded it is unanswered again, with a different reason.
 - The number of runs is the highest one in the cassette.
-- Test cassettes are in `tests/fixtures/`. `cassettes/` is ignored by git.
+- Test cassettes are in `tests/fixtures/`. Git ignores `cassettes/`, except the final recordings in
+  `cassettes/tax/`.
 
 ## Verdicts without an answer
 
@@ -140,6 +141,19 @@ the summary counts it apart from wrong answers.
 - `scripts/check-purity.sh`: `core` and `model` functions need nothing, `runner` only the model, judge and tasks.
 - `scripts/check-regrade.sh`: builds the offline programs and compares two regrades with the committed
   output.
+- `scripts/check-recordings.sh`: grades `cassettes/tax/`, compares each run with `results/tax/` and writes the
+  report. It fails when a case that passed every run no longer does, and when `results/tax/report.md` is not
+  what the recordings give, which also catches a removed recording. `--accept` replaces `results/tax/`.
+
+## CI
+
+`.github/workflows/check.yml` runs `blood check`, `blood test` and the three scripts on every push.
+
+- It has read access to the repository and no secrets. The programs that grade cannot reach the network.
+- The Blood archive is pinned by version and SHA-256, and each action by commit. When `toolchain` in
+  `workspace.blood` changes, change both values in the workflow.
+- `~/.blood` and `~/.cache/blood` are cached until the toolchain or `package.lock` changes.
+- The report is shown on the run's summary page.
 
 ## Grading rules
 

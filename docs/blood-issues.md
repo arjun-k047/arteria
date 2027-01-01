@@ -41,6 +41,8 @@ distinct repro or new version or platform data. The limit is 5 new issues an hou
 
 Best candidate for a new report: 13. Entries 2, 3 and 15 are next.
 
+Phase 4, which ran Blood on GitHub's Ubuntu 24.04 machines with their own Clang, found no new issues.
+
 ## 1. A generic call in a layer `defer` is refused without a reason
 
 **Kind:** rough edge. The limit itself is documented: the effects guide allows "one direct non-generic call,
