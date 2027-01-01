@@ -259,7 +259,9 @@ To repeat it: `build/arteria-handcheck cassettes/phase3/*.judge.jsonl --marks ca
 ## Limits
 
 - The expected values came from a web search limited to ato.gov.au, because the site refuses automated
-  downloads. A person should check them.
+  downloads. A person should check them. The 91 cents per kilometre rate for 2026-27 is the exception: it was
+  confirmed in the law that sets it, F2026L00785, section 6. It is a one-year figure, 89 cents plus 2. The case's
+  `source` now points there. Its question, expected value and scores did not change.
 - The judge and one of the tested models are both NVIDIA's.
 - The number of repeated calls is not recorded, only that the total stayed within the limit.
 - Stopping a real connection that has gone silent is still untested.
