@@ -1,1 +1,74 @@
+/// Answers from NVIDIA's hosted models.
+///
+/// Replies are streamed, so a model that thinks for a long time keeps the connection alive instead
+/// of hitting the gateway's 60 second limit. The API key is not handled here: provide
+/// `http.Client.Bearer` around the client.
 namespace arteria.nim
+
+pub const CHAT_URL: str = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+const READ_BYTES: u64 = 16_384
+
+@derive(std.Json)
+struct Message { role: str, content: str }
+
+@derive(std.Json)
+struct ChatRequest { model: str, messages: Vec<Message>, temperature: u64, stream: bool }
+
+@derive(std.Json)
+struct Delta { content: Option<str> = .None }
+
+@derive(std.Json)
+struct Choice { delta: Delta }
+
+@derive(std.Json)
+struct Chunk { choices: Vec<Choice> }
+
+pub layer Nim: arteria.model.Model needs { http.Client } {
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
+        try { chat(q)? } catch {
+            http.ClientError.Request { kind, .. } => { fail broken("request failed: $kind") }
+            http.ClientError.Response { kind, .. } => { fail broken("reply failed: $kind") }
+            http.BadReply { .. } => { fail broken("the reply is not an event stream") }
+            std.json.Bad { .. } => { fail broken("a reply chunk is not the expected JSON") }
+            std.Malformed { .. } => { fail broken("the reply is not UTF-8") }
+            _ => ?
+        }
+    }
+}
+
+priv fn broken(detail: str) -> arteria.model.ModelError {
+    arteria.model.ModelError.Broken { detail: detail.clone() }
+}
+
+priv fn chat_request(q: arteria.model.Ask) -> http.ClientRequest {
+    http.ClientRequest.post(CHAT_URL)
+        .with_json(ChatRequest {
+            model: q.model.clone(),
+            messages: [Message { role: "user", content: q.prompt.clone() }],
+            temperature: 0,
+            stream: true,
+        })
+        .with_timeout(http.ClientTimeout.streaming())
+}
+
+priv fn chat(q: arteria.model.Ask) -> arteria.model.Answer needs { http.Client } fails {
+    arteria.model.ModelError, http.ClientError, http.BadReply, std.json.Bad, std.Malformed
+} {
+    let reply = http.Client.open(chat_request(q))?
+    defer reply.close_quiet()
+    if reply.status != 200 { fail arteria.model.ModelError.Refused { status: reply.status } }
+    let parser = http.SseParser.new()
+    let text = ""
+    loop {
+        let chunk = http.Client.read_body(mut reply.body, READ_BYTES)?
+        let at: u64 = 0
+        while parser.step(chunk.data, mut at)? is .Some(event) {
+            if event.data == "[DONE]" { return arteria.model.Answer { text } }
+            for choice in std.json.decode<Chunk>(event.data)?.choices {
+                if choice.delta.content is .Some(piece) { text.push(piece) }
+            }
+        }
+        if chunk.done { fail broken("the stream ended early") }
+    }
+}
