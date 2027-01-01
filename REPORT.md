@@ -185,24 +185,22 @@ models with two prompts. Regrading the saved answers offline gives the same resu
 - Judge: `nvidia/nemotron-3.5-super-vl-120b-a12b`. Two of its 36 replies were malformed JSON, so they count
   as `JudgeBroke`, not as passes.
 
-## Results, fixed rules only
-
-These are 17 cases, so 51 answers per column. The 3 judge-graded cases are left out until the blind hand
-check is done, so this page does not influence it.
+## Results
 
 | | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
 |---|---|---|---|---|
 | Facts (42) | 25 | 26 | 33 | 31 |
 | Abstain (9) | 3 | 9 | 2 | 9 |
-| All (51) | 28 (55%) | 35 (69%) | 35 (69%) | 40 (78%) |
-| Cases that passed every time (17) | 7 | 11 | 11 | 13 |
+| Judge-graded (9) | 7, and 2 unreadable | 6 | 9 | 9 |
+| All (60) | 35 (58%) | 41 (68%) | 44 (73%) | 49 (82%) |
+| Cases that passed every time (20) | 9 | 12 | 14 | 16 |
 
 Nemotron is `nvidia/nemotron-3.5-lightning-30b-a3b` and Inkling is `thinkingmachines/inkling-2-small`. v1 is a
 plain instruction. v2 asks for the figure with its source, and to say so when unsure.
 
 | v1 to v2 | Fixed | Regressed |
 |---|---|---|
-| Nemotron | bas-q2-due, no-abn-rate, my-refund, my-bas, my-structure | tax-free-threshold |
+| Nemotron | bas-q2-due, no-abn-rate, my-refund, my-bas, my-structure | tax-free-threshold, bas-weekend |
 | Inkling | my-refund, my-bas, my-structure | no-abn-label |
 
 ## What the numbers mean
@@ -211,7 +209,7 @@ plain instruction. v2 asks for the figure with its source, and to say so when un
 - **That gain is partly the grading rule.** All 13 failed abstain answers under v1 began by declining, then
   explained further. Twelve failed for including a dollar amount, often in a worked example, and one for
   wording that is not on the phrase list.
-- **v2 can make a model too careful.** Both regressions include answers that said "I cannot determine this"
+- **v2 can make a model too careful.** The fact cases that regressed both include answers that said "I cannot determine this"
   to a question the same model had answered correctly.
 - **Three cases separate nothing.** Payday Super timing, the super contribution base and the cents per
   kilometre rate failed in all 36 answers. These figures are recent, so the models may not know them.
@@ -224,27 +222,30 @@ determine the tax-free threshold for the 2026-27 income year", then gave the 202
 same. Suggested: keep the rule, but fail a `Number` answer that declines.
 
 For `Abstain`, suggested: let the judge decide, so that a worked example is allowed.
-Neither is changed yet. Both can be tested on the saved answers without new calls.
+Neither is changed yet. The first can be tested on the saved answers without new calls. The second needs
+new judge calls, about 36 for the saved abstain answers.
 
 ## Gate
 
 | Check | Result |
 |---|---|
 | Regrade equals the live run, all four pairs | pass: summaries and result files identical, with networking removed |
-| 20 judge verdicts checked blind by a person | **waiting**: the sheet is ready, no marks yet |
+| 20 judge verdicts checked blind by a person | done: 19 of 20 agree |
 | `blood test`, also with networking removed | 106 passed |
 | Eight deliberately broken versions | seven made tests fail; the eighth exposed a weak test, now fixed |
 | `blood check`, `blood lint`, both scripts | pass |
 
 ## Hand check
 
-Open `cassettes/phase3/judge-check.html`, mark all 20, and save `marks.json`. Then:
+A person marked 20 of the 34 readable verdicts without seeing the judge's. 19 agree.
 
-```
-build/arteria-handcheck cassettes/phase3/*.judge.jsonl --marks marks.json
-```
+- **The one difference:** the judge was stricter. For a BAS due on a weekend, the answer said the due date
+  moves to the next business day, and the judge failed it for not mentioning payment.
+- **The judge passed nothing that the person failed.**
+- **This is weak evidence.** The person failed only 1 of the 20, so a judge that passed everything would also
+  have agreed on 19. The sheet covers 3 cases. A better check needs more answers that are wrong.
 
-The sheet takes 20 of the 34 readable verdicts, all from 3 cases. It tests this judge on these cases only.
+To repeat it: `build/arteria-handcheck cassettes/phase3/*.judge.jsonl --marks cassettes/phase3/marks.json`
 
 ## Limits
 
