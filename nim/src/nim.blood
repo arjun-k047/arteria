@@ -31,7 +31,6 @@ pub layer Nim: arteria.model.Model needs { http.Client } {
             http.ClientError.Response { kind, .. } => { fail broken("reply failed: $kind") }
             http.BadReply { .. } => { fail broken("the reply is not an event stream") }
             std.json.Bad { .. } => { fail broken("a reply chunk is not the expected JSON") }
-            std.Malformed { .. } => { fail broken("the reply is not UTF-8") }
             _ => ?
         }
     }
@@ -53,7 +52,7 @@ priv fn chat_request(q: arteria.model.Ask) -> http.ClientRequest {
 }
 
 priv fn chat(q: arteria.model.Ask) -> arteria.model.Answer needs { http.Client } fails {
-    arteria.model.ModelError, http.ClientError, http.BadReply, std.json.Bad, std.Malformed
+    arteria.model.ModelError, http.ClientError, http.BadReply, std.json.Bad
 } {
     let reply = http.Client.open(chat_request(q))?
     defer reply.close_quiet()
