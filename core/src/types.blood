@@ -22,6 +22,8 @@ pub enum Check {
 pub struct Case {
     pub id: str,
     pub question: str,
+    /// Where the expected answer comes from.
+    pub source: Option<str>,
     pub check: Check,
 }
 

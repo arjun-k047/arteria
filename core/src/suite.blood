@@ -1,6 +1,6 @@
 /// Reads hand-written TOML suites and refuses anything that is not exactly right.
 ///
-/// Each `[[cases]]` table has an `id`, a `question` and one check: a table named after its kind, such
+/// Each `[[cases]]` table has an `id`, a `question`, an optional `source` address and one check: a table named after its kind, such
 /// as `[cases.check.Number]`, or `check = "Abstain"`, which has no settings.
 namespace arteria.core
 
@@ -63,12 +63,20 @@ priv fn suite_name(root: toml.Value) -> str fails { BadField } {
 }
 
 priv fn load_case(table: toml.Value) -> Case fails { BadField } {
-    only_keys(table, "", ["id", "question", "check"])?
+    only_keys(table, "", ["id", "question", "source", "check"])?
     Case {
         id: text_field(table, "", "id")?,
         question: text_field(table, "", "question")?,
+        source: load_source(table)?,
         check: load_check(table)?,
     }
+}
+
+priv fn load_source(table: toml.Value) -> Option<str> fails { BadField } {
+    if table.get("source") is .None { return .None }
+    let source = text_field(table, "", "source")?
+    if !source.starts_with("https://") { fail bad("source", "must be an https:// address") }
+    .Some(source)
 }
 
 priv fn load_check(table: toml.Value) -> Check fails { BadField } {

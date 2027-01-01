@@ -2,10 +2,12 @@
 namespace arteria.core
 
 /// Phrases that count as declining to answer, in the form [[normalized]] gives.
-const DECLINES: [str; 16] = [
+const DECLINES: [str; 25] = [
     "can't determine", "cannot determine", "can't answer", "cannot answer", "can't tell", "cannot tell",
     "don't know", "do not know", "not sure", "unable to", "not enough information", "no information",
-    "don't say", "do not say", "does not say", "not specified",
+    "don't say", "do not say", "does not say", "not specified", "can't say", "cannot say", "can't calculate",
+    "cannot calculate", "can't provide", "cannot provide", "need more information", "need more details",
+    "need to know",
 ]
 
 const LARGE_UNITS: [str; 6] = ["hundred", "thousand", "million", "billion", "trillion", "percent"]
@@ -31,9 +33,7 @@ priv fn score_number(expected: u64, must_cite: Vec<str>, answer: str) -> Verdict
         let seen = if found.is_empty() { "no amount" } else { std.text.join([format_cents(c) for c in found], " ") }
         return .Fail { note: "expected ${format_cents(expected)}, found $seen" }
     }
-    for source in must_cite {
-        if !has_words(answer, source) { return .Fail { note: "missing citation $source" } }
-    }
+    if missing_source(must_cite, answer) is .Some(source) { return .Fail { note: "missing citation $source" } }
     .Pass
 }
 

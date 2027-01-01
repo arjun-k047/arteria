@@ -1,0 +1,25 @@
+namespace arteria.core
+
+test "a judge's reply is read with or without a code fence" {
+    assert read_judgement("{\"pass\": true, \"reason\": \"all there\"}") == Verdict.Pass
+    assert read_judgement("\n{\"reason\": \"no date\", \"pass\": false}\n") == Verdict.Fail { note: "no date" }
+    assert read_judgement("```json\n{\"pass\": true, \"reason\": \"ok\"}\n```") == Verdict.Pass
+    assert read_judgement("```\n{\"pass\": false, \"reason\": \"no\"}\n```") == Verdict.Fail { note: "no" }
+}
+
+test "a muddled reply is never a pass" {
+    for reply in [
+        "", "pass", "true", "{}", "```", "``````", "{\"pass\": true}", "{\"pass\": \"true\", \"reason\": \"x\"}",
+        "{\"pass\": 1, \"reason\": \"x\"}", "{\"pass\": true, \"reason\": \"x\"} or maybe not",
+        "I think {\"pass\": true, \"reason\": \"x\"}", "{\"pass\": true, \"reason\": \"x\"",
+        "{\"pass\": true, \"pass\": false, \"reason\": \"x\"}",
+        "{\"pass\": true, \"reason\": \"x\"}\n{\"pass\": false, \"reason\": \"y\"}",
+    ] {
+        assert read_judgement(reply) == Verdict.JudgeBroke { raw: reply.clone() }
+    }
+}
+
+test "the first source an answer leaves out is named" {
+    assert missing_source(["p501", "p502"], "see P501") == Option.Some("p502")
+    assert missing_source([], "anything") is .None
+}

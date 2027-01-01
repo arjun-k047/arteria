@@ -1,0 +1,30 @@
+/// Turns a judge's reply into a verdict.
+namespace arteria.core
+
+@derive(std.Json)
+struct Judgement { pass: bool, reason: str }
+
+/// Reads `{"pass": true, "reason": "..."}`, alone or inside one Markdown code fence. Anything else is
+/// `JudgeBroke`, so a muddled reply never counts as a pass.
+pub fn read_judgement(reply: str) -> Verdict {
+    let parsed: Option<Judgement> = try std.json.decode<Judgement>(unfenced(reply))
+    match parsed {
+        .Some(j) => if j.pass { .Pass } else { .Fail { note: j.reason.clone() } },
+        .None => .JudgeBroke { raw: reply.clone() },
+    }
+}
+
+priv fn unfenced(reply: str) -> str {
+    let text = reply.trim()
+    if text.len() < 6 || !text.starts_with("```") || !text.ends_with("```") { return text.clone() }
+    let inner = text[3..text.len() - 3].trim()
+    if inner.starts_with("json") { inner[4..inner.len()].clone() } else { inner.clone() }
+}
+
+/// The first of `must_cite` that `answer` does not name.
+pub fn missing_source(must_cite: Vec<str>, answer: str) -> Option<str> {
+    for source in must_cite {
+        if !has_words(answer, source) { return .Some(source.clone()) }
+    }
+    .None
+}

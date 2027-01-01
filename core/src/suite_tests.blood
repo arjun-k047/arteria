@@ -73,3 +73,13 @@ test "a suite needs a name, at least one case and valid TOML" {
     assert parse_suite("name = \"tax\"\ncases = []") is .Err(.Suite { field: "cases", .. })
     assert parse_suite("name = ") is .Err(.Syntax { .. })
 }
+
+test "a source must be an https address" {
+    let start = "name = \"s\"\n[[cases]]\nid = \"a\"\nquestion = \"q\"\ncheck = \"Abstain\"\n"
+    let .Ok(plain) = parse_suite(start) else { fail std.Malformed { at: 0 } }
+    assert plain.cases[0].source is .None
+    let .Ok(sourced) = parse_suite("${start}source = \"https://www.ato.gov.au/x\"\n") else { fail std.Malformed { at: 0 } }
+    assert sourced.cases[0].source == Option.Some("https://www.ato.gov.au/x")
+    assert parse_suite("${start}source = \"http://www.ato.gov.au/x\"\n") is .Err(.Case { id: "a", field: "source", .. })
+    assert parse_suite("${start}source = 3\n") is .Err(.Case { id: "a", field: "source", .. })
+}

@@ -13,6 +13,8 @@ test "grading functions need nothing from the host" {
     let _: fn(u64, u64) -> Permille = { passed, total => pass_rate(passed, total) }
     let _: fn(CaseResult) -> bool = CaseResult.is_stable
     let _: fn(CaseResult) -> Option<Permille> = CaseResult.rate
+    let _: fn(str) -> Verdict = read_judgement
+    let _: fn(Vec<str>, str) -> Option<str> = missing_source
     let _: fn(Results) -> Summary = summarize
     let _: fn(Results) -> str = format_results
     let _: fn(Results) -> str = format_summary
