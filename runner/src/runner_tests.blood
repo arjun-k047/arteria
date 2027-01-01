@@ -127,3 +127,18 @@ test "only a clear pass from the judge is a pass" {
         assert r.cases[5].verdicts == [.Fail { note: "missing citation p501" }]
     }
 }
+
+fn plant(id: str, good: bool) -> arteria.core.Planted {
+    arteria.core.Planted { id: id.clone(), case: rubric(id, []), good, text: "yes" }
+}
+
+test "the judge is tried on each planted answer, in order" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Bench } {
+        let trials = try_judge([plant("bad", false), plant("good", true), plant("vague", true), plant("mute", false)], 4, std.time.seconds(60))
+        assert trials.len() == 4
+        assert trials[0].id == "bad" && trials[0].is_right()
+        assert trials[1].id == "good" && trials[1].is_right()
+        assert trials[2].id == "vague" && trials[2].verdict is .JudgeBroke { .. }
+        assert trials[3].id == "mute" && trials[3].verdict is .JudgeBroke { .. }
+    }
+}

@@ -1,0 +1,57 @@
+namespace arteria.core
+
+fn small_suite() -> Suite {
+    Suite {
+        name: "s",
+        cases: [
+            Case { id: "why", question: "Why?", source: .None, check: Check.Rubric { lines: ["Says why"], must_cite: [] } },
+            Case { id: "sum", question: "Sum?", source: .None, check: Check.Abstain },
+        ],
+    }
+}
+
+fn planted(text: str) -> Result<Vec<Planted>, BadSuite> { parse_planted(text, small_suite()) }
+
+fn field_of(text: str) -> str {
+    match planted(text) {
+        .Ok(_) => "none",
+        .Err(.Syntax { .. }) => "syntax",
+        .Err(.Suite { field, .. }) => field.clone(),
+        .Err(.Case { id, field, .. }) => "$id.$field",
+    }
+}
+
+const GOOD: str = "[[answers]]\nid = \"a\"\ncase = \"why\"\ngood = true\ntext = \"Because.\"\n"
+
+test "a planted answer takes its question and rubric from the suite" {
+    let .Ok(list) = planted(GOOD) else { assert false; return }
+    assert list.len() == 1
+    assert list[0].good && list[0].text == "Because."
+    assert list[0].case == Case { id: "a", ..small_suite().cases[0].clone() }
+}
+
+test "a planted answer that is not exactly right is refused by name" {
+    assert field_of("") == "answers"
+    assert field_of("x = ") == "syntax"
+    assert field_of("name = \"x\"\n$GOOD") == "name"
+    assert field_of("$GOOD$GOOD") == "a.id"
+    assert field_of(GOOD.replace("true", "\"yes\"")) == "a.good"
+    assert field_of(GOOD.replace("\"why\"", "\"other\"")) == "a.case"
+    assert field_of(GOOD.replace("\"why\"", "\"sum\"")) == "a.case"
+    assert field_of(GOOD.replace("Because.", " ")) == "a.text"
+    assert field_of(GOOD.replace("good =", "goood =")) == "a.goood"
+}
+
+fn trial(id: str, good: bool, verdict: Verdict) -> Trial { Trial { id: id.clone(), good, verdict: verdict.clone() } }
+
+test "the tally tells missed bad answers from failed good ones, and an unread reply counts for neither" {
+    let trials: Vec<Trial> = [
+        trial("caught", false, Verdict.Fail { note: "no" }),
+        trial("missed", false, Verdict.Pass),
+        trial("right", true, Verdict.Pass),
+        trial("harsh", true, Verdict.Fail { note: "too short" }),
+        trial("vague", false, Verdict.JudgeBroke { raw: "hm" }),
+        trial("vague-good", true, Verdict.JudgeBroke { raw: "hm" }),
+    ]
+    assert format_trials(trials) == "MISSED missed: a bad answer passed\nWRONG harsh: a good answer failed: too short\nUNREAD vague: the judge gave no verdict\nUNREAD vague-good: the judge gave no verdict\ncaught 1 of 3 bad answers, passed 1 of 3 good answers, 2 without a verdict\n"
+}

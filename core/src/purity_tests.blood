@@ -10,6 +10,9 @@ test "grading functions need nothing from the host" {
     let _: fn(str) -> Result<Suite, BadSuite> = parse_suite
     let _: fn(BadSuite) -> str = BadSuite.describe
     let _: fn(Check, str) -> Verdict = score
+    let _: fn(str, Suite) -> Result<Vec<Planted>, BadSuite> = parse_planted
+    let _: fn(Trial) -> bool = Trial.is_right
+    let _: fn(Vec<Trial>) -> str = format_trials
     let _: fn(u64, u64) -> Permille = { passed, total => pass_rate(passed, total) }
     let _: fn(CaseResult) -> bool = CaseResult.is_stable
     let _: fn(CaseResult) -> Option<Permille> = CaseResult.rate

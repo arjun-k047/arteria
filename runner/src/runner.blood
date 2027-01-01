@@ -58,6 +58,20 @@ priv fn grade(c: arteria.core.Case, run: u64, setup: Setup) -> arteria.core.Verd
     }
 }
 
+/// Shows the judge every planted answer, a few at once. The trials are in the order given.
+pub fn try_judge(planted: Vec<arteria.core.Planted>, workers: u64, timeout: std.time.Duration) -> Vec<arteria.core.Trial> needs {
+    arteria.model.Judge, std.tasks.Tasks
+} requires workers > 0 {
+    std.tasks.for_n_bounded(planted.len(), workers) { i =>
+        let p = planted[i].clone()
+        let verdict = match p.case.check {
+            .Rubric { lines, must_cite } => judge(p.case, lines, must_cite, 1, p.text, timeout),
+            _ => arteria.core.score(p.case.check, p.text),
+        }
+        arteria.core.Trial { id: p.id.clone(), good: p.good, verdict }
+    }
+}
+
 /// A missing source fails the answer without asking the judge. A judge that gives no reply is
 /// `JudgeBroke`, because there was an answer to grade.
 priv fn judge(c: arteria.core.Case, lines: Vec<str>, must_cite: Vec<str>, run: u64, answer: str, timeout: std.time.Duration) -> arteria.core.Verdict needs {

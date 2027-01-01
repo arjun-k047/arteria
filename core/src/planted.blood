@@ -1,0 +1,101 @@
+/// Answers written by hand to test the judge, each marked good or bad.
+namespace arteria.core
+
+@derive(std.Eq, std.Show)
+pub struct Planted {
+    pub id: str,
+    /// The case it answers, with that case's question and rubric. Its `id` is the planted answer's own.
+    pub case: Case,
+    pub good: bool,
+    pub text: str,
+}
+
+/// What the judge said about one planted answer.
+@derive(std.Eq, std.Show)
+pub struct Trial {
+    pub id: str,
+    pub good: bool,
+    pub verdict: Verdict,
+}
+
+/// Reads `[[answers]]` tables with `id`, `case`, `good` and `text`. `case` names a case of `suite` that has a
+/// rubric. In an error, the case named is the planted answer.
+pub fn parse_planted(text: str, suite: Suite) -> Result<Vec<Planted>, BadSuite> {
+    try load_planted(text, suite)
+}
+
+priv fn load_planted(text: str, suite: Suite) -> Vec<Planted> fails { BadSuite } {
+    let root = try { toml.parse(text)? } catch {
+        toml.Error { line, msg, .. } => { fail BadSuite.Syntax { line, problem: msg } }
+    }
+    try { only_keys(root, "", ["answers"])? } catch {
+        BadField { field, problem } => { fail BadSuite.Suite { field, problem } }
+    }
+    let tables = root.get_array("answers") ?? []
+    if tables.is_empty() { fail BadSuite.Suite { field: "answers", problem: "needs at least one [[answers]] table" } }
+    let out: Vec<Planted> = []
+    for i in 0..tables.len() {
+        let id = tables[i].get_str("id") ?? "#${i + 1}"
+        let next = try { load_answer(tables[i], suite)? } catch {
+            BadField { field, problem } => { fail BadSuite.Case { id, field, problem } }
+        }
+        for earlier in out {
+            if earlier.id == next.id { fail BadSuite.Case { id, field: "id", problem: "is used by an earlier answer" } }
+        }
+        out.push(move next)
+    }
+    out
+}
+
+priv fn load_answer(table: toml.Value, suite: Suite) -> Planted fails { BadField } {
+    only_keys(table, "", ["id", "case", "good", "text"])?
+    let id = text_field(table, "", "id")?
+    let name = text_field(table, "", "case")?
+    let .Some(good) = table.get_bool("good") else { fail bad("good", "must be true or false") }
+    for c in suite.cases {
+        if c.id != name { continue }
+        if !(c.check is .Rubric { .. }) { fail bad("case", "$name has no rubric") }
+        return Planted { id: id.clone(), case: Case { id, ..c.clone() }, good, text: text_field(table, "", "text")? }
+    }
+    fail bad("case", "$name is not in the suite")
+}
+
+/// True when the judge failed a bad answer or passed a good one.
+pub fn Trial.is_right(t: Trial) -> bool {
+    match t.verdict {
+        .Pass => t.good,
+        .Fail { .. } => !t.good,
+        _ => false,
+    }
+}
+
+/// One line for each answer the judge got wrong or gave no verdict on, then the totals.
+pub fn format_trials(trials: Vec<Trial>) -> str {
+    let out = ""
+    let bad_total: u64 = 0
+    let caught: u64 = 0
+    let good_total: u64 = 0
+    let passed: u64 = 0
+    let unread: u64 = 0
+    for t in trials {
+        if t.good { good_total = good_total + 1 } else { bad_total = bad_total + 1 }
+        if t.is_right() {
+            if t.good { passed = passed + 1 } else { caught = caught + 1 }
+            continue
+        }
+        match t.verdict {
+            .Pass => out.push("MISSED ${t.id}: a bad answer passed\n"),
+            .Fail { note } => out.push("WRONG ${t.id}: a good answer failed: $note\n"),
+            .JudgeBroke { .. } => {
+                unread = unread + 1
+                out.push("UNREAD ${t.id}: the judge gave no verdict\n")
+            }
+            .NoAnswer { why } => {
+                unread = unread + 1
+                out.push("UNREAD ${t.id}: $why\n")
+            }
+        }
+    }
+    out.push("caught $caught of $bad_total bad answers, passed $passed of $good_total good answers, $unread without a verdict\n")
+    out
+}
