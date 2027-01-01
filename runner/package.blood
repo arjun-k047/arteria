@@ -1,0 +1,12 @@
+/// Asks a suite's questions and grades the answers, through whichever model is provided.
+Package {
+    name: "arteria.runner"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "arteria.core", source: .Path { path: "../core" }, caps: [] }
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [] }
+    ]
+}

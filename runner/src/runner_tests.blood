@@ -1,0 +1,89 @@
+namespace arteria.runner
+
+fn contains(id: str, text: str) -> arteria.core.Case {
+    arteria.core.Case { id: id.clone(), question: id.clone(), check: arteria.core.Check.Contains { text: text.clone() } }
+}
+
+fn setup(runs: u64) -> Setup {
+    Setup {
+        model: "m",
+        prompt_id: "v1",
+        instructions: "",
+        runs: arteria.core.Runs(runs),
+        workers: 4,
+        timeout: std.time.seconds(60),
+    }
+}
+
+/// Answers "yes", later for earlier cases. `silent` never answers, `busy` is refused, and `flaky`
+/// says "no" on its second run.
+layer Moody: arteria.model.Model needs { std.tasks.Tasks } {
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
+        if q.case_id == "busy" { fail arteria.model.ModelError.Refused { status: 429 } }
+        let wait: i64 = if q.case_id == "silent" { 86_400 } else { 10 - q.run.to_i64() }
+        try { std.tasks.sleep(std.time.seconds(wait))? } catch {
+            std.tasks.Cancelled => { fail arteria.model.ModelError.Broken { detail: "cancelled" } }
+        }
+        arteria.model.Answer { text: if q.case_id == "flaky" && q.run == 2 { "no" } else { "yes" } }
+    }
+}
+
+/// Counts asks under way and keeps the highest count in `log`, as `(now, most)`.
+layer Crowd(log: std.sync.Shared<std.sync.Mutex<(u64, u64)>>): arteria.model.Model needs { std.tasks.Tasks } {
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
+        std.sync.Shared.with_mutex(log) { mut n =>
+            n.0 = n.0 + 1
+            n.1 = std.num.max<u64>(n.0, n.1)
+        }
+        try { std.tasks.sleep(std.time.seconds(1))? } catch {
+            std.tasks.Cancelled => { fail arteria.model.ModelError.Broken { detail: "cancelled" } }
+        }
+        std.sync.Shared.with_mutex(log) { mut n => n.0 = n.0 - 1 }
+        arteria.model.Answer { text: "yes" }
+    }
+}
+
+test "results keep suite order and every run's verdict" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+        let suite = arteria.core.Suite { name: "s", cases: [contains("steady", "yes"), contains("flaky", "yes")] }
+        let r = run_suite(suite, setup(3))
+        assert r.suite == "s"
+        assert r.cases.len() == 2
+        assert r.cases[0].id == "steady" && r.cases[0].is_stable()
+        assert r.cases[1].id == "flaky" && !r.cases[1].is_stable()
+        assert r.cases[1].verdicts[1] is .Fail { .. }
+        let rate: u64 = r.cases[1].rate() ?? arteria.core.Permille(0)
+        assert rate == 666
+    }
+}
+
+test "a silent model is reported, and the rest of the run goes on" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+        let suite = arteria.core.Suite { name: "s", cases: [contains("silent", "yes"), contains("steady", "yes")] }
+        let r = run_suite(suite, setup(2))
+        assert r.cases[0].verdicts == [.NoAnswer { why: "timed out" }, .NoAnswer { why: "timed out" }]
+        assert r.cases[1].is_stable()
+        assert std.sys.Clock.now() == 60_000_000_000
+    }
+}
+
+test "a failed ask is never a pass and says why" {
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Moody } {
+        let r = run_suite(arteria.core.Suite { name: "s", cases: [contains("busy", "yes")] }, setup(1))
+        assert r.cases[0].verdicts == [.NoAnswer { why: "the provider replied with status 429" }]
+    }
+}
+
+test "no more asks run at once than there are workers" {
+    let log = std.sync.Shared.new_mutex<(u64, u64)>((0, 0))
+    defer std.sync.Shared.release_mutex(move log)
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Crowd(log) } {
+        let suite = arteria.core.Suite { name: "s", cases: [contains("c$i", "yes") for i in 0..10u64] }
+        let r = run_suite(suite, setup(3))
+        assert arteria.core.summarize(r).stable == 10
+        assert std.sys.Clock.now() == 8_000_000_000
+    }
+    let most: u64 = 0
+    std.sync.Shared.with_mutex(log) { mut n => most = n.1 }
+    assert most == 4
+}

@@ -1,0 +1,55 @@
+/// Runs a suite: every case, several times each, a few asks at once.
+namespace arteria.runner
+
+/// How a suite is asked.
+pub struct Setup {
+    pub model: str,
+    pub prompt_id: str,
+    pub instructions: str,
+    pub runs: arteria.core.Runs,
+    /// Asks under way at the same time.
+    pub workers: u64,
+    /// How long one ask may take, waiting and repeats included.
+    pub timeout: std.time.Duration,
+}
+
+/// Asks every case `setup.runs` times and grades the answers. An ask that fails or takes too long
+/// becomes `Verdict.NoAnswer`, so one bad ask never stops the run or counts as a pass.
+///
+/// The results are in suite order, whatever order the answers arrive in.
+pub fn run_suite(suite: arteria.core.Suite, setup: Setup) -> arteria.core.Results needs {
+    arteria.model.Model, std.tasks.Tasks
+} requires setup.workers > 0 {
+    let runs: u64 = setup.runs
+    let verdicts = std.tasks.for_n_bounded(suite.cases.len() * runs, setup.workers) { i =>
+        grade(suite.cases[i / runs], i % runs + 1, setup)
+    }
+    let out = arteria.core.Results { suite: suite.name.clone(), cases: [] }
+    for c in 0..suite.cases.len() {
+        out.cases.push(arteria.core.CaseResult {
+            id: suite.cases[c].id.clone(),
+            verdicts: [verdicts[c * runs + r].clone() for r in 0..runs],
+        })
+    }
+    out
+}
+
+priv fn grade(c: arteria.core.Case, run: u64, setup: Setup) -> arteria.core.Verdict needs {
+    arteria.model.Model, std.tasks.Tasks
+} {
+    let q = arteria.model.Ask {
+        model: setup.model.clone(),
+        prompt_id: setup.prompt_id.clone(),
+        instructions: setup.instructions.clone(),
+        case_id: c.id.clone(),
+        run,
+        question: c.question.clone(),
+    }
+    let outcome = try { with_timeout(setup.timeout) { try arteria.model.Model.ask(q) } } catch {
+        std.tasks.Timeout => { return .NoAnswer { why: "timed out" } }
+    }
+    match outcome {
+        .Ok(answer) => arteria.core.score(c.check, answer.text),
+        .Err(e) => .NoAnswer { why: e.describe() },
+    }
+}
