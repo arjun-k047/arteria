@@ -1,0 +1,65 @@
+namespace arteria
+
+fn reply(text: str) -> str {
+    "data: {\"choices\":[{\"delta\":{\"content\":\"$text\"}}]}\n\ndata: [DONE]\n\n"
+}
+
+fn two_cases() -> arteria.core.Suite {
+    let check = arteria.core.Check.Contains { text: "yes" }
+    arteria.core.Suite {
+        name: "s",
+        cases: [
+            arteria.core.Case { id: "a", question: "a?", check: check.clone() },
+            arteria.core.Case { id: "b", question: "b?", check: check.clone() },
+        ],
+    }
+}
+
+fn setup() -> arteria.runner.Setup {
+    arteria.runner.Setup {
+        model: "m",
+        prompt_id: arteria.model.prompt_id("v1", "Be brief"),
+        instructions: "Be brief",
+        runs: arteria.core.Runs(2),
+        workers: 1,
+        timeout: std.time.seconds(600),
+    }
+}
+
+/// Refuses the first ask as if the provider were busy, and turns the answer to case a, run 1 into "no".
+layer Hiccup(asks: std.sync.Shared<std.sync.Mutex<u64>>): arteria.model.Model needs { arteria.model.Model } {
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
+        let first = false
+        std.sync.Shared.with_mutex(asks) { mut n =>
+            first = n == 0
+            n = n + 1
+        }
+        if first { fail arteria.model.ModelError.Refused { status: 429 } }
+        let answer = arteria.model.Model.ask(q)?
+        if q.case_id == "a" && q.run == 1 { arteria.model.Answer { text: "no" } } else { answer }
+    }
+}
+
+test "a live run records answers that replay to the same results" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        let asks = std.sync.Shared.new_mutex<u64>(0)
+        defer std.sync.Shared.release_mutex(move asks)
+        http.ClientStubCtrl.on_post("/v1/chat/completions", 200, reply("yes"))
+        let live = provide { arteria.nim.Nim, Hiccup(asks), arteria.live.Record("run.jsonl"), arteria.live.Limit(35), arteria.live.Retry(1) } {
+            arteria.runner.run_suite(two_cases(), setup())
+        }
+        assert http.ClientStubCtrl.request_count() == 4
+        assert live.cases[0].verdicts[0] is .Fail { .. }
+        assert arteria.core.summarize(live).stable == 1
+
+        let .Ok(tape) = arteria.model.parse_cassette(std.sys.Fs.read_text("run.jsonl")?) else { fail std.Malformed { at: 0 } }
+        let replayed = provide { arteria.model.Model.Replay(tape.clone()) } { arteria.runner.run_suite(two_cases(), setup()) }
+        assert replayed == live
+
+        let resumed = provide { arteria.nim.Nim, Hiccup(asks), arteria.live.Record("run.jsonl"), arteria.live.Limit(35), arteria.live.Retry(1), arteria.model.Model.Cache(move tape) } {
+            arteria.runner.run_suite(two_cases(), setup())
+        }
+        assert resumed == live
+        assert http.ClientStubCtrl.request_count() == 4
+    }
+}
