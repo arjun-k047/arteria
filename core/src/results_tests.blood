@@ -30,7 +30,7 @@ test "stable means every run passed" {
 
 test "a summary counts stable cases and broken judgements" {
     let s = summarize(results([ran("a", [.Pass]), ran("b", [.Pass, fail_verdict()]), ran("c", [.JudgeBroke { raw: "?" }])]))
-    assert s == Summary { cases: 3, stable: 1, broken_judgements: 1 }
+    assert s == Summary { cases: 3, stable: 1, broken_judgements: 1, unanswered: 0 }
 }
 
 test "results survive a trip through their file format" {
@@ -82,4 +82,16 @@ test "comparing a run with itself is always clean" (seed: u64, mut t: std.Tape) 
     let c = compare(r, r)?
     assert c.is_clean()
     assert c.fixed == []
+}
+
+test "a summary names each case, its rate and its first problem" {
+    let r = Results {
+        suite: "tax",
+        cases: [
+            CaseResult { id: "a", verdicts: [.Pass, .Pass, .Pass] },
+            CaseResult { id: "b", verdicts: [.Pass, .Fail { note: "wrong" }, .NoAnswer { why: "timed out" }] },
+            CaseResult { id: "c", verdicts: [.NoAnswer { why: "timed out" }, .JudgeBroke { raw: "?" }] },
+        ],
+    }
+    assert format_summary(r) == "pass a 3/3 (100.0%)\nFAIL b 1/3 (33.3%): wrong\nFAIL c 0/2 (0.0%): no answer: timed out\ntax: 1 of 3 cases passed every run, 2 asks unanswered, 1 judgements unreadable\n"
 }

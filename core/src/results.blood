@@ -26,6 +26,8 @@ pub struct Summary {
     /// Cases that passed every run.
     pub stable: u64,
     pub broken_judgements: u64,
+    /// Asks that brought no answer.
+    pub unanswered: u64,
 }
 
 /// A case that used to pass every run and no longer does.
@@ -68,11 +70,12 @@ priv fn passed_runs(c: CaseResult) -> u64 {
 }
 
 pub fn summarize(r: Results) -> Summary {
-    let out = Summary { cases: r.cases.len(), stable: 0, broken_judgements: 0 }
+    let out = Summary { cases: r.cases.len(), stable: 0, broken_judgements: 0, unanswered: 0 }
     for c in r.cases {
         if c.is_stable() { out.stable = out.stable + 1 }
         for v in c.verdicts {
             if v is .JudgeBroke { .. } { out.broken_judgements = out.broken_judgements + 1 }
+            if v is .NoAnswer { .. } { out.unanswered = out.unanswered + 1 }
         }
     }
     out
@@ -81,6 +84,20 @@ pub fn summarize(r: Results) -> Summary {
 pub fn format_results(r: Results) -> str {
     let out = std.json.encode(r)
     out.push("\n")
+    out
+}
+
+/// One line per case, then the totals, for a person to read.
+pub fn format_summary(r: Results) -> str {
+    let out = ""
+    for c in r.cases {
+        let rate: u64 = c.rate() ?? Permille(0)
+        let share = "${passed_runs(c)}/${c.verdicts.len()} (${rate / 10}.${rate % 10}%)"
+        out.push(if c.is_stable() { "pass ${c.id} $share\n" } else { "FAIL ${c.id} $share: ${first_problem(c)}\n" })
+    }
+    let s = summarize(r)
+    out.push("${r.suite}: ${s.stable} of ${s.cases} cases passed every run, ")
+    out.push("${s.unanswered} asks unanswered, ${s.broken_judgements} judgements unreadable\n")
     out
 }
 
@@ -135,6 +152,7 @@ priv fn first_problem(c: CaseResult) -> str {
             .Pass => {}
             .Fail { note } => { return note.clone() }
             .JudgeBroke { .. } => { return "the judge gave no verdict" }
+            .NoAnswer { why } => { return "no answer: $why" }
         }
     }
     "it did not run"

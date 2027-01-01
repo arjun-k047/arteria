@@ -15,6 +15,7 @@ test "grading functions need nothing from the host" {
     let _: fn(CaseResult) -> Option<Permille> = CaseResult.rate
     let _: fn(Results) -> Summary = summarize
     let _: fn(Results) -> str = format_results
+    let _: fn(Results) -> str = format_summary
     let _: fn(str) -> Result<Results, BadResults> = parse_results
     let _: fn(Results, Results) -> Result<Comparison, BadResults> = compare
     let _: fn(Comparison) -> bool = Comparison.is_clean
