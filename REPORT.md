@@ -122,3 +122,52 @@ e83a588 feat(core): total runs and compare results
 3dbadb0 feat(core): score numbers, text, patterns and abstentions
 4b23904 feat(core): refuse bad suites by case and field
 ```
+
+# Phase 2 report
+
+Saved answers can now be graded again offline, and the parts of a live run (recording, pacing, retrying,
+resuming, running several asks at once) are built and tested. No real network calls were made. 87 tests
+pass.
+
+## Built
+
+- **Cassettes:** JSON lines, one answer per case and run, all from one model and one prompt. Unfair ones are
+  refused by line number.
+- **Layers:** Script, Replay, Cache, Record, Limit and Retry. A run setup is one `provide` line.
+- **Runner:** several asks at once (4 in the tests), results in suite order. An ask that fails or times out
+  becomes `NoAnswer`: never a pass, and counted apart from wrong answers.
+- **`arteria-regrade --suite S --cassette C [--out R]`:** prints a summary and writes a file that
+  `arteria-compare` reads.
+
+Replay is in `arteria.model`, not in a package of its own as Phase 1 suggested. Instead, everything that
+uses files or the clock moved out to `arteria.live`. Nothing `arteria-regrade` depends on now has any
+capability.
+
+## Gate
+
+| Check | Result |
+|---|---|
+| At most 35 asks in any 60 virtual seconds, over 100 cases | pass, also with 20 repeats added |
+| A 429 is repeated after growing, random waits | pass, over 20 seeds |
+| A silent model is reported after 60 virtual seconds | pass, and the other cases still finish |
+| Record then replay gives the same answers | pass, also through the full stack with stubbed HTTP |
+| Regrading twice gives the same bytes | pass, with the built program and committed output |
+| Whole suite with networking removed (`unshare -rn`) | 87 passed |
+| Network planted in `arteria.offline`, directly or through `http` | both refused |
+| File read planted in `model`; files asked for in `runner` | refused by `blood check`; by the script |
+| Nine deliberately broken versions | each made tests fail |
+| `blood check`, `blood lint`, both scripts | pass |
+
+## Correction
+
+The Blood issue log called a generic call in a layer's `defer` a bug. The effects guide documents that
+limit, so only its unclear error is worth reporting. The best new candidate is entry 13.
+
+## For Phase 3
+
+- `arteria run` is not wired yet; the full layer stack it needs is tested in `app/src/stack_tests.blood`.
+- Stopping a real connection that has gone silent is untested.
+- A dropped connection is not repeated, only 429 and 5xx. A resumed run asks those again.
+- If asks fail in a live run, a regrade gives the same pass counts but another reason for them. If no case
+  got as far as the last run, regrading sees one run fewer.
+- Git ignores `cassettes/`, so the recordings CI needs in Phase 4 must go elsewhere or be allowed.
