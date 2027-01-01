@@ -1,0 +1,14 @@
+/// The grader as one WebAssembly function, for a page that grades saved answers in the browser.
+/// It has no capabilities.
+Package {
+    name: "arteria.web"
+    version: "0.1.0"
+    src: "src"
+    caps: []
+    ffi: Ffi { symbols: ["grade"] }
+    deps: [
+        Dep { name: "arteria.core", source: .Path { path: "../core" }, caps: [] }
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [] }
+        Dep { name: "arteria.runner", source: .Path { path: "../runner" }, caps: [] }
+    ]
+}

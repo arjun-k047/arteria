@@ -1,0 +1,32 @@
+/// Grades saved answers again, without a model.
+namespace arteria.runner
+
+/// Replayed answers arrive at once, so this only has to be longer than nothing.
+const TIMEOUT_SECONDS: i64 = 60
+
+/// Runs the suite against the cassette. A case the cassette lacks a run of is graded as unanswered.
+pub fn regrade(suite: arteria.core.Suite, move tape: arteria.model.Cassette, move judged: arteria.model.Cassette) -> arteria.core.Results requires !tape.entries.is_empty() {
+    let setup = Setup {
+        model: tape.entries[0].model.clone(),
+        prompt_id: tape.entries[0].prompt_id.clone(),
+        instructions: "",
+        runs: arteria.core.Runs(tape.runs()),
+        workers: 1,
+        timeout: std.time.seconds(TIMEOUT_SECONDS),
+    }
+    let (judge, judge_prompt) = if judged.entries.is_empty() { ("none", "none") } else {
+        (judged.entries[0].model.clone(), judged.entries[0].prompt_id.clone())
+    }
+    provide { std.tasks.Tasks.Deterministic, arteria.model.Model.Replay(move tape, move judged), arteria.model.Judge.Recorded(judge, judge_prompt) } {
+        run_suite(suite, setup)
+    }
+}
+
+/// How many saved answers are for cases the suite does not have.
+pub fn unused(suite: arteria.core.Suite, tape: arteria.model.Cassette) -> u64 {
+    let known: Set<str> = Set.new()
+    for c in suite.cases { let _ = known.insert(c.id.clone()) }
+    let n: u64 = 0
+    for e in tape.entries { if !known.contains(e.case_id) { n = n + 1 } }
+    n
+}

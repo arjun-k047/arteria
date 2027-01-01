@@ -1,0 +1,82 @@
+namespace arteria.web
+
+const SUITE: str = r#"name = "mini"
+
+[[cases]]
+id = "total"
+question = "What is the total?"
+source = "https://example.com/rule"
+[cases.check.Number]
+expected_cents = 1250
+
+[[cases]]
+id = "why"
+question = "Why was it refused?"
+[cases.check.Rubric]
+lines = ["Says it was late"]
+"#
+
+fn line(case_id: str, run: u64, model: str, prompt_id: str, question: str, text: str) -> str {
+    (arteria.model.Entry {
+        case_id: case_id.clone(),
+        run,
+        model: model.clone(),
+        prompt_id: prompt_id.clone(),
+        question: question.clone(),
+        latency_ms: 5,
+        text: text.clone(),
+    }).to_line()
+}
+
+fn answers() -> str {
+    let out = line("total", 2, "m", "v1", "What is the total?", "$$99.00")
+    out.push(line("total", 1, "m", "v1", "What is the total?", "It is $$12.50."))
+    out.push(line("why", 1, "m", "v1", "Why was it refused?", "It was <late> & 'wrong'."))
+    out
+}
+
+fn page(suite: str, answers: str) -> Reply { reply(std.bytes.of_str(suite), std.bytes.of_str(answers), std.bytes.of_str("")) }
+
+test "the page gets the verdicts, the questions and the answers" {
+    let r = page(SUITE, answers())
+    assert r.error == .None
+    assert r.model == "m" && r.prompt == "v1"
+    assert r.results.cases[0].verdicts == [arteria.core.Verdict.Pass, arteria.core.Verdict.Fail { note: "expected $$12.50, found $$99.00" }]
+    assert r.texts[0].question == "What is the total?"
+    assert r.texts[0].source == .Some("https://example.com/rule")
+    assert r.texts[0].answers == [Option<str>.Some("It is $$12.50."), Option<str>.Some("$$99.00")]
+    assert r.texts[1].answers == [Option<str>.Some("It was <late> & 'wrong'."), Option<str>.None]
+    assert r.summary.starts_with("m with prompt v1\nFAIL total 1/2 (50.0%)")
+}
+
+test "a rubric without saved judge replies never passes" {
+    let r = page(SUITE, answers())
+    assert !r.results.cases[1].is_stable()
+    assert r.results.cases[1].verdicts[0] is .JudgeBroke { .. }
+}
+
+test "answers for cases the suite lacks are counted" {
+    let extra = answers()
+    extra.push(line("gone", 1, "m", "v1", "What was it?", "Nothing."))
+    assert page(SUITE, extra).unused == 1
+}
+
+test "a broken input is named" {
+    assert page("name = ", answers()).error is .Some(a) && a.starts_with("suite: ")
+    assert page(SUITE, "").error == .Some("answers: line 1: the cassette is empty")
+    assert page(SUITE, "{}").error is .Some(b) && b.starts_with("answers: line 1: is not a saved answer")
+    let bad: Vec<u8> = [0xFF, 0xFE]
+    assert reply(bad, std.bytes.of_str(answers()), std.bytes.of_str("")).error == .Some("suite: not UTF-8")
+    assert reply(std.bytes.of_str(SUITE), std.bytes.of_str(answers()), std.bytes.of_str("?")).error is .Some(c) && c.starts_with("judge replies: line 1: ")
+}
+
+test "grade writes nothing when the reply does not fit, and the same JSON when it does" {
+    let want = std.json.encode(page(SUITE, answers()))
+    let small: Vec<u8> = [7 for _ in 0..10]
+    let n = grade(std.bytes.of_str(SUITE), std.bytes.of_str(answers()), std.bytes.of_str(""), mut small)
+    assert n.to_u64() == want.len()
+    assert small == [7 for _ in 0..10]
+    let big: Vec<u8> = [0 for _ in 0..n.to_u64()]
+    assert grade(std.bytes.of_str(SUITE), std.bytes.of_str(answers()), std.bytes.of_str(""), mut big) == n
+    assert big == std.bytes.of_str(want)
+}

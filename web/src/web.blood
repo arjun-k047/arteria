@@ -1,0 +1,97 @@
+/// Grades saved answers in the browser, with the same code as `arteria-regrade`.
+namespace arteria.web
+
+/// What the page shows. When `error` is set, the rest is empty.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Reply {
+    pub error: Option<str>,
+    pub model: str,
+    pub prompt: str,
+    /// The text `arteria-regrade` prints for the same files.
+    pub summary: str,
+    pub results: arteria.core.Results,
+    /// What was asked and answered, in the order of `results.cases`.
+    pub texts: Vec<CaseText>,
+    /// Saved answers for cases the suite does not have.
+    pub unused: u64,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct CaseText {
+    pub question: str,
+    pub source: Option<str>,
+    /// One per run, in the order of the verdicts.
+    pub answers: Vec<Option<str>>,
+}
+
+/// Something wrong with an input, ready to show.
+struct Unusable { detail: str }
+
+/// Writes a `Reply` as JSON to `out` and returns its length. If that is more than `out` holds, nothing is
+/// written, and the caller tries again with more room. `judgements` may be empty.
+@export("grade")
+pub fn grade(suite: [u8], answers: [u8], judgements: [u8], mut out: [u8]) -> u32 {
+    let text = std.json.encode(reply(suite, answers, judgements))
+    let bytes = std.bytes.of_str(text)
+    if bytes.len() <= out.len() {
+        for i in 0..bytes.len() { out[i] = bytes[i] }
+    }
+    bytes.len().to_u32()
+}
+
+pub fn reply(suite: [u8], answers: [u8], judgements: [u8]) -> Reply {
+    try { graded(suite, answers, judgements)? } catch {
+        Unusable { detail } => Reply {
+            error: .Some(detail.clone()),
+            model: "",
+            prompt: "",
+            summary: "",
+            results: arteria.core.Results { suite: "", cases: [] },
+            texts: [],
+            unused: 0,
+        }
+    }
+}
+
+priv fn graded(suite: [u8], answers: [u8], judgements: [u8]) -> Reply fails { Unusable } {
+    let parsed = match move arteria.core.parse_suite(read_text("suite", suite)?) {
+        .Ok(s) => s,
+        .Err(e) => { fail Unusable { detail: "suite: ${e.describe()}" } }
+    }
+    let tape = read_cassette("answers", answers)?
+    let judged = if judgements.is_empty() { arteria.model.Cassette { entries: [] } } else { read_cassette("judge replies", judgements)? }
+    let first = tape.entries[0].clone()
+    let unused = arteria.runner.unused(parsed, tape)
+    let texts = [text_of(c, tape) for c in parsed.cases]
+    let results = arteria.runner.regrade(parsed, move tape, move judged)
+    Reply {
+        error: .None,
+        model: first.model.clone(),
+        prompt: first.prompt_id.clone(),
+        summary: "${first.model} with prompt ${first.prompt_id}\n${arteria.core.format_summary(results)}",
+        results,
+        texts,
+        unused,
+    }
+}
+
+priv fn text_of(c: arteria.core.Case, tape: arteria.model.Cassette) -> CaseText {
+    let answers: Vec<Option<str>> = [Option<str>.None for _ in 0..tape.runs()]
+    for e in tape.entries {
+        if e.case_id == c.id { answers[e.run - 1] = .Some(e.text.clone()) }
+    }
+    CaseText { question: c.question.clone(), source: c.source.clone(), answers }
+}
+
+priv fn read_cassette(name: str, bytes: [u8]) -> arteria.model.Cassette fails { Unusable } {
+    match move arteria.model.parse_cassette(read_text(name, bytes)?) {
+        .Ok(tape) => tape,
+        .Err(e) => { fail Unusable { detail: "$name: line ${e.line}: ${e.problem}" } }
+    }
+}
+
+priv fn read_text(name: str, bytes: [u8]) -> str fails { Unusable } {
+    try { bytes.to_str()? } catch {
+        _ => { fail Unusable { detail: "$name: not UTF-8" } }
+    }
+}

@@ -1,9 +1,6 @@
 /// `arteria-regrade --suite SUITE --cassette CASSETTE [--judgements CASSETTE]`: grades saved answers again.
 namespace arteria.offline.regrade
 
-/// Replayed answers arrive at once, so this only has to be longer than nothing.
-const TIMEOUT_SECONDS: i64 = 60
-
 @derive(cli.Command)
 pub struct Regrade {
     @cli.Command(help: "Suite file")
@@ -33,9 +30,9 @@ pub fn run(flags: Regrade) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         let tape = read_cassette(flags.cassette)?
         let judged = if flags.judgements is .Some(path) { read_cassette(path)? } else { arteria.model.Cassette { entries: [] } }
         let first = tape.entries[0].clone()
-        let extra = unused(suite, tape)
+        let extra = arteria.runner.unused(suite, tape)
         if extra > 0 { std.sys.Stdio.eprintln("arteria: $extra saved answers are for cases not in the suite") }
-        let results = regrade(suite, move tape, move judged)
+        let results = arteria.runner.regrade(suite, move tape, move judged)
         if flags.out is .Some(path) { std.sys.write_text(path, arteria.core.format_results(results))? }
         std.sys.Stdio.write_out("${first.model} with prompt ${first.prompt_id}\n${arteria.core.format_summary(results)}")?
         0
@@ -49,32 +46,6 @@ pub fn run(flags: Regrade) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
             2
         }
     }
-}
-
-/// Runs the suite against the cassette. A case the cassette lacks a run of is graded as unanswered.
-pub fn regrade(suite: arteria.core.Suite, move tape: arteria.model.Cassette, move judged: arteria.model.Cassette) -> arteria.core.Results requires !tape.entries.is_empty() {
-    let setup = arteria.runner.Setup {
-        model: tape.entries[0].model.clone(),
-        prompt_id: tape.entries[0].prompt_id.clone(),
-        instructions: "",
-        runs: arteria.core.Runs(tape.runs()),
-        workers: 1,
-        timeout: std.time.seconds(TIMEOUT_SECONDS),
-    }
-    let (judge, judge_prompt) = if judged.entries.is_empty() { ("none", "none") } else {
-        (judged.entries[0].model.clone(), judged.entries[0].prompt_id.clone())
-    }
-    provide { std.tasks.Tasks.Deterministic, arteria.model.Model.Replay(move tape, move judged), arteria.model.Judge.Recorded(judge, judge_prompt) } {
-        arteria.runner.run_suite(suite, setup)
-    }
-}
-
-priv fn unused(suite: arteria.core.Suite, tape: arteria.model.Cassette) -> u64 {
-    let known: Set<str> = Set.new()
-    for c in suite.cases { let _ = known.insert(c.id.clone()) }
-    let n: u64 = 0
-    for e in tape.entries { if !known.contains(e.case_id) { n = n + 1 } }
-    n
 }
 
 priv fn read_suite(path: str) -> arteria.core.Suite needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {

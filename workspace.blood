@@ -1,5 +1,5 @@
 Workspace {
-    members: ["core", "model", "live", "runner", "nim", "app", "offline"]
+    members: ["core", "model", "live", "runner", "nim", "app", "offline", "web"]
     grants: [
         Grant { via: ["http", "tls"], source: .Blood, caps: [.Fs] }
         Grant { via: ["http", "tls.io"], source: .Blood, caps: [.Fs, .Net] }
