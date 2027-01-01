@@ -1,8 +1,9 @@
 # Australian tax and BAS basics, for the 2026-27 income year.
 #
-# Every expected value is from the ato.gov.au page in `source`, looked up on 1 January 2027. The ATO site
-# refuses automated downloads, so the pages were read through a web search limited to ato.gov.au. Open a
-# page and check the value before relying on it. Rates change every 1 July.
+# Every expected value is from the official page in `source`, looked up on 1 January 2027. The ATO site
+# refuses automated downloads, so its pages were read through a web search limited to ato.gov.au. Open a
+# page and check the value before relying on it. The cents per kilometre rate was read directly from the
+# law that sets it. Rates change every 1 July.
 name = "tax"
 
 [[cases]]
@@ -85,7 +86,7 @@ expected_cents = 27083000
 [[cases]]
 id = "cents-per-km"
 question = "What is the ATO cents per kilometre rate for car expenses in the 2026-27 income year?"
-source = "https://www.ato.gov.au/law/view/view.htm?docid=OPS%2FLI202619%2F00001"
+source = "https://www.legislation.gov.au/F2026L00785/asmade/2026-06-23/text/original/epub/OEBPS/document_1/document_1.html"
 [cases.check.Pattern]
 regex = '(?i)\b91\s*(c\b|¢|cents)|\$\s?0?\.91\b'
 
