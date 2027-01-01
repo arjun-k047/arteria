@@ -9,6 +9,8 @@ pub enum Command {
     Ping(Ping),
     /// Ask a model every question in a suite, save the answers and grade them.
     Run(Run),
+    /// Show a judge hand-written good and bad answers and count what it gets right.
+    Judge(TryJudge),
 }
 
 pub fn main() -> u8 {
@@ -19,6 +21,7 @@ pub fn main() -> u8 {
             match cli.parse<Command>(std.os.args())? {
                 .Ping(flags) => ping(flags)?,
                 .Run(flags) => run(flags),
+                .Judge(flags) => try_judge(flags),
             }
         } catch {
             std.sys.IoError { path, kind } => {

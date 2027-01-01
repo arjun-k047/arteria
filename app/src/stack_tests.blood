@@ -121,3 +121,38 @@ test "a prompt is named after its file" {
     assert stem("plain") == "plain"
     assert stem(".hidden") == ".hidden"
 }
+
+const PLANTED: str = r#"[[answers]]
+id = "right"
+case = "b"
+good = true
+text = "yes"
+[[answers]]
+id = "wrong"
+case = "b"
+good = false
+text = "no"
+"#
+
+fn judge_flags(max_calls: u64) -> TryJudge {
+    TryJudge { suite: "s.toml", answers: "p.toml", judge: "j", key_file: "key.env", judgements: "j.jsonl", max_calls }
+}
+
+test "trying a judge asks only the judge, hides which answers are bad, and can continue" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture, std.sys.Clock.Test, std.tasks.Tasks.Deterministic, http.Client.Stub(http.ClientStubConfig.empty()) } {
+        write_inputs()?
+        std.sys.write_text("p.toml", PLANTED)?
+        http.ClientStubCtrl.on_post(CHAT, 200, REPLY)
+        assert try_judge(judge_flags(1)) == 1
+        assert try_judge(judge_flags(1)) == 0
+        assert std.sys.Stdio.Capture.stdout_text()?.ends_with("MISSED wrong: a bad answer passed\ncaught 0 of 1 bad answers, passed 1 of 1 good answers, 0 without a verdict\n")
+        assert http.ClientStubCtrl.request_count() == 2
+        for sent in http.ClientStubCtrl.requests() {
+            let .Json { data } = sent.body else { fail std.Malformed { at: 0 } }
+            let body = "$data"
+            assert body.contains("\"model\":\"j\"") && !body.contains("good") && !body.contains("wrong")
+        }
+        let saved = std.sys.Fs.read_text("j.jsonl")?
+        assert saved.lines().len() == 2 && !saved.contains("test-key")
+    }
+}
