@@ -231,8 +231,35 @@ Regrading the saved answers under the new rule, with no new calls:
 Only that one answer changed. Nemotron now gets 25 of 42 facts with either prompt. The cases that passed
 every time, fixed and regressed are the same as before.
 
-`Abstain` is unchanged. Letting the judge decide, so that a worked example is allowed, would need about 36
-new judge calls.
+## Decline cases, now graded by the judge
+
+The three cases that should be declined moved from `Abstain` to a rubric, so that an answer may decline and
+still show a worked example. The judge graded the 36 saved answers: 36 new replies saved, under a limit of 44
+calls. No model was asked again.
+
+Seven of the 36 replies are malformed JSON: the quote before the reason is missing. They stay `JudgeBroke` and
+do not count as passes. Each one plainly says `"pass": true`, so the last two rows show what the scores would
+be if they were read that way.
+
+| | Nemotron, v1 | Nemotron, v2 | Inkling, v1 | Inkling, v2 |
+|---|---|---|---|---|
+| Declines (9), old rule | 3 | 9 | 2 | 9 |
+| Declines (9), judge | 5, and 4 unreadable | 8, and 1 unreadable | 7, and 2 unreadable | 9 |
+| All (60), before | 35 (58%) | 40 (67%) | 44 (73%) | 49 (82%) |
+| **All (60), judge** | **37 (62%)** | **39 (65%)** | **49 (82%)** | **49 (82%)** |
+| Cases that passed every time (20) | 9 | 11 | 15 | 16 |
+| Declines (9), malformed replies read | 9 | 9 | 9 | 9 |
+| All (60), malformed replies read | 41 (68%) | 40 (67%) | 51 (85%) | 49 (82%) |
+
+- **v2's gain does not hold up.** The judge failed none of the 36 answers. What is left of v2's lead comes from
+  replies it could not be read on, and disappears when those are read as written.
+- **Inkling is still ahead of Nemotron** with both prompts.
+- **The judge is too unreliable in form.** 9 of its 72 replies so far are malformed. It should be asked for a
+  simpler reply before the next run.
+- The judge has not been shown a bad answer to these three cases, so this does not prove it would catch one.
+
+The recordings with these judgements are in `cassettes/phase3/rule3/`. The ones beside that folder were judged
+before the change and have no verdicts for these cases.
 
 ## Gate
 
