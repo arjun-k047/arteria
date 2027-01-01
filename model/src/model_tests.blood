@@ -1,0 +1,57 @@
+namespace arteria.model
+
+const MINUTE_NS: u64 = 60_000_000_000
+
+fn hello() -> Ask { Ask { model: "m", prompt: "say hi" } }
+
+test "a recorded ask returns the answer and saves it" {
+    provide { std.sys.MemFs, Model.Script([Line { prompt: "say hi", answer: "hi" }]), Model.Record("run.jsonl") } {
+        assert Model.ask(hello())?.text == "hi"
+        let saved = std.sys.Fs.read_text("run.jsonl")?
+        assert saved == "{\"ask\":{\"model\":\"m\",\"prompt\":\"say hi\"},\"answer\":{\"text\":\"hi\"}}\n"
+    }
+}
+
+test "recording appends one line per ask" {
+    provide { std.sys.MemFs, Model.Script([Line { prompt: "say hi", answer: "hi" }]), Model.Record("run.jsonl") } {
+        let _ = Model.ask(hello())?
+        let _ = Model.ask(hello())?
+        let saved = std.sys.Fs.read_text("run.jsonl")?
+        let first = std.json.decode<Entry>(saved.lines()[0])?
+        assert saved.lines().len() == 2
+        assert first == Entry { ask: hello(), answer: Answer { text: "hi" } }
+    }
+}
+
+test "a service op passes its failure through every layer" {
+    provide { std.sys.MemFs, Model.Script([]), Model.Record("run.jsonl") } {
+        assert (try Model.ask(hello())) == Result.Err(ModelError.NoAnswer { prompt: "say hi" })
+        assert !std.sys.Fs.exists("run.jsonl")?
+    }
+}
+
+test "100 asks never exceed 35 in any 60 virtual seconds" {
+    let sent = std.sync.Shared.new_mutex<Vec<u64>>([])
+    defer std.sync.Shared.release_mutex(move sent)
+    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Stamped(sent), Model.Limit(35) } {
+        let answered = std.tasks.for_n_bounded(100, 4) { _ => (try Model.ask(hello())).is_ok() }
+        assert !answered.contains(false)
+    }
+    let times: Vec<u64> = []
+    std.sync.Shared.with_mutex(sent) { mut log => times = log.clone() }
+    assert times.len() == 100
+    times.sort()
+    for i in 35..times.len() {
+        assert times[i] - times[i - 35] >= MINUTE_NS
+    }
+    assert times[99] < 3 * MINUTE_NS
+}
+
+/// Answers at once and notes the virtual time each ask arrived.
+layer Stamped(log: std.sync.Shared<std.sync.Mutex<Vec<u64>>>): Model needs { std.sys.Clock } {
+    fn ask(q: Ask) -> Answer fails { ModelError } {
+        let now = std.sys.Clock.now()
+        std.sync.Shared.with_mutex(log) { mut times => times.push(now) }
+        Answer { text: q.prompt.clone() }
+    }
+}

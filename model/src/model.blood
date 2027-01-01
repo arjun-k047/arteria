@@ -1,1 +1,46 @@
+/// A language model as a service. Every way of answering is a layer.
 namespace arteria.model
+
+/// One question for one model.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Ask {
+    pub model: str,
+    pub prompt: str,
+}
+
+@derive(std.Json, std.Eq, std.Show)
+pub struct Answer {
+    pub text: str,
+}
+
+@derive(std.Eq, std.Show)
+pub enum ModelError {
+    /// The layer holds no answer for this prompt.
+    NoAnswer { prompt: str },
+    /// The provider replied with an error status.
+    Refused { status: u16 },
+    /// The request or its reply did not get through.
+    Broken { detail: str },
+    /// The answer arrived but could not be saved.
+    NotRecorded { detail: str },
+}
+
+pub shareable service Model {
+    fn ask(q: Ask) -> Answer fails { ModelError }
+}
+
+/// A prompt and the answer [[Model.Script]] gives to it.
+pub struct Line {
+    pub prompt: str,
+    pub answer: str,
+}
+
+/// Answers from a fixed list.
+pub layer Model.Script(move lines: Vec<Line>): Model {
+    fn ask(q: Ask) -> Answer fails { ModelError } {
+        for line in lines {
+            if line.prompt == q.prompt { return Answer { text: line.answer.clone() } }
+        }
+        fail ModelError.NoAnswer { prompt: q.prompt.clone() }
+    }
+}
