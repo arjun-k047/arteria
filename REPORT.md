@@ -75,3 +75,50 @@ bcfcd65 feat(model): add Model service with script, record and limit layers
 729c73c feat(core): add cents, typed checks and TOML suites
 83cdc0b chore(workspace): scaffold members with per-package caps
 ```
+
+# Phase 1 report
+
+Suites, scorers, totals and `compare` are built. 58 tests pass (39 in `core`), lint is clean, and the
+gate is met. No network calls were made.
+
+| Part | Result |
+|---|---|
+| Suites | TOML; a bad value, misspelled field or repeated id is refused with the case and field |
+| Scorers | Number, Contains, Pattern, Abstain; Rubric gives `JudgeBroke` until Phase 3 |
+| Totals | pass rate in thousandths; a case is stable when every run passed |
+| `arteria-compare OLD NEW` | exits 1 if a case that passed now fails or is gone, 2 if it cannot compare |
+| `arteria-regrade` | placeholder, exits 2 |
+
+## Gate
+
+| Check | Result |
+|---|---|
+| Property tests | pass, also over 3000 seeds each |
+| File read planted in `core` | refused by `blood check` |
+| Scorer that asks its caller for files | refused by `blood check` |
+| New `core` function that asks for files | accepted by `blood check`, refused by `scripts/check-purity.sh` |
+| Network planted in `arteria.offline` | refused by `blood check` |
+| Purity test | covers all 14 public functions |
+| Four deliberately broken versions of the code | each made tests fail |
+
+## To decide
+
+`Number` passes if the right amount appears anywhere, so "not $14,600 but $13,850" passes for 14,600.
+A stricter rule would fail correct answers that also mention last year's figure.
+
+## Changes for Phase 2
+
+- `regrade` needs the Replay layer. `arteria.model` has `.Clock`, which `arteria.offline` does not, so
+  either grant it or put Replay in its own package.
+- CI must run `scripts/check-purity.sh` as well as `blood check` and `blood test`.
+
+## Commits before this report
+
+```
+40dbda1 docs(tech): describe grading rules and the purity check
+32428b7 feat(offline): add compare in a package without network access
+9699b21 test(core): cover every public function in the purity check
+e83a588 feat(core): total runs and compare results
+3dbadb0 feat(core): score numbers, text, patterns and abstentions
+4b23904 feat(core): refuse bad suites by case and field
+```
