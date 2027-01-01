@@ -8,13 +8,19 @@ Checked with Blood 0.0.29, Clang 23.1.7 and Arch Linux on 1 January 2027. The to
 | Folder | Package | `caps` | Holds |
 |---|---|---|---|
 | `core/` | `arteria.core` | none | cents, checks, suites, scorers, results |
-| `model/` | `arteria.model` | Fs, Clock | `Model` service; Script, Record and Limit layers |
+| `model/` | `arteria.model` | none | `Model` service, cassettes; Script, Replay and Cache layers |
+| `runner/` | `arteria.runner` | none | `run_suite` |
+| `live/` | `arteria.live` | Fs, Clock | Record, Limit and Retry layers |
 | `nim/` | `arteria.nim` | Net, Clock, Random, Fs, Scheduler, Process | `Nim` layer |
 | `app/` | `arteria` | the above, Env, Stdio | the `arteria` program |
-| `offline/` | `arteria.offline` | Fs, Env, Stdio | `compare`, and a placeholder for `regrade` |
+| `offline/` | `arteria.offline` | Fs, Env, Stdio | the `arteria-regrade` and `arteria-compare` programs |
 
+- `offline` depends only on `core`, `model` and `runner`, and none of those has any capability. Replay
+  takes a cassette that is already parsed, so it needs no files; the program reads them.
+- Regrading is a separate program, `arteria-regrade`, because the `arteria` program has `.Net`.
+- `regrade` runs under `std.tasks.Tasks.Deterministic`, which needs no capability and answers in order.
 - `nim` needs `.Process` because `http` declares it, and a package cannot grant what it lacks.
-- `model` has `test_caps: [.Scheduler]` for the virtual-time test.
+- `live` and `runner` have `test_caps: [.Scheduler]` for the virtual-time tests.
 - The `Grant`s in `workspace.blood` are for what `http` itself depends on.
 - `tls.awslc` is C code (`allow_ffi: true`). It links a prebuilt AWS-LC archive that its package
   pins by SHA-256 and fetches from `https://anoma.ly`.
@@ -41,6 +47,7 @@ Two things cover that case:
    cannot carry services, so adding `needs` to one is refused by `blood check` with
    `second_class_closure`. A stored `fn` cannot declare `fails` either, so these functions return
    `Option` or `Result`. One with a `requires` rule is wrapped: `{ a, b => pass_rate(a, b) }`.
+   `model/src/purity_tests.blood` does the same for `model`.
 2. `blood check` cannot know that a new function is missing from that test.
    `scripts/check-purity.sh` can: it lists the public functions and fails on a missing one, or on any
    that has `needs`. CI must run it.
@@ -85,6 +92,48 @@ gives the exit code. `--suite` and `--runs` are tested in `app`.
 zero is invalid. Pass or fail results give `Inconclusive` with `InvalidSamples`, and a higher pass rate
 reads as `Slower`. Use a paired test on the cases whose result changed.
 
+## Layers
+
+The last layer in a `provide` is asked first. A live run is:
+
+```
+provide { Nim, Record(path), Limit(35), Retry(seed), Model.Cache(tape) } { run_suite(suite, setup) }
+```
+
+- `Record` sits next to the model, so its latency leaves out waiting and repeats.
+- `Retry` comes after `Limit`, so repeats count towards the limit. The other way round, a test measured
+  47 asks in a minute instead of 35.
+- `Cache` is last, so an answer already saved costs no wait and is not saved again. It lets a stopped run
+  continue, using the cassette that run wrote.
+- `Retry` repeats 429 and 5xx only, up to 5 times, after about 1, 2, 4, 8 and 16 seconds, each shortened
+  by up to half at random. A dropped connection is not repeated.
+- The time limit for one ask is in the runner and covers waiting and repeats.
+
+## Cassettes
+
+JSON lines, one answer per case and run: `case_id`, `run`, `model`, `prompt_id`, `question`, `latency_ms`,
+`text`.
+
+- One cassette holds one model and one prompt. Mixed, repeated or unreadable lines are refused by line
+  number. This includes a last line cut short by a crash: delete it and continue.
+- Answers match by case and run, so a case that wavers between runs still does when replayed.
+- The question is saved too. If a suite's wording changes, the old answer is not graded.
+- `prompt_id(name, instructions)` adds a hash of the text, so an edited prompt gets a new name.
+- A failed ask is not saved. When regraded it is unanswered again, with a different reason.
+- The number of runs is the highest one in the cassette.
+- Test cassettes are in `tests/fixtures/`. `cassettes/` is ignored by git.
+
+## Verdicts without an answer
+
+`Verdict.NoAnswer` marks an ask that timed out, failed or has no saved answer. It is never a pass, and
+the summary counts it apart from wrong answers.
+
+## Checks
+
+- `scripts/check-purity.sh`: `core` and `model` functions need nothing, `runner` only the model and tasks.
+- `scripts/check-regrade.sh`: builds the offline programs and compares two regrades with the committed
+  output.
+
 ## Grading rules
 
 | Check | Passes when |
@@ -121,6 +170,11 @@ reads as `Slower`. Use a paired test on the cases whose result changed.
 - `type X = Y` without `where` is not an alias.
 - `while true` has type `()`. Use `loop` when the body returns a value.
 - `--engine vm` refuses tests that use `MemFs`, so run only the virtual-time test there.
+- `with_timeout` stops a wait in `std.tasks.sleep`, and per the guide one on the network (not tested yet),
+  but not one in `std.sys.Clock.sleep`. It returns only when the work has stopped. `Limit` and `Retry`
+  use the clock, so a timeout can arrive late by one of their waits.
+- `with_timeout` giving a `str` is refused inside a layer. It works in a function the layer calls.
+- `match move` with a nested pattern such as `.Err(.NoAnswer { .. })` gives `view_escapes`.
 - The limiter's burst must be 1. A larger burst on top of a steady 35 a minute breaks the limit.
 - `blood map pkg/http` works only in Blood's own repository. Use `blood map --sig 'http.*'`.
 - A variable named like a package hides it: with a parameter called `regex`, `regex.is_match(..)`
