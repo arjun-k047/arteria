@@ -7,3 +7,10 @@
 *.o
 *.obj
 build/
+
+# Keys and recorded model answers
+.env
+*.env
+*.key
+*.pem
+cassettes/
