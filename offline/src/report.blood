@@ -1,0 +1,144 @@
+/// `arteria-report --out FILE --baseline DIR RESULTS...`: writes a Markdown report from results files.
+///
+/// Name each file `MODEL-PROMPT.json`. The baseline of a file has the same name in `DIR`. Two files in a row
+/// for one model are compared as a change of prompt.
+namespace arteria.offline.report
+
+@derive(cli.Command)
+pub struct Report {
+    @cli.Command(positional: true, help: "Results files, named MODEL-PROMPT.json")
+    results: Vec<str>,
+    @cli.Command(help: "Folder with the results to compare against")
+    baseline: str,
+    @cli.Command(help: "Write the report here")
+    out: str,
+}
+
+/// One results file, with its name and baseline.
+struct Entry { label: str, results: arteria.core.Results, baseline: arteria.core.Results }
+
+/// Something wrong with a file, ready to show.
+struct Unusable { detail: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<Report>("arteria-report", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 when the report was written, whatever it says, and 2 when it could not be.
+pub fn run(flags: Report) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        if flags.results.is_empty() { fail Unusable { detail: "no results files given" } }
+        let entries: Vec<Entry> = []
+        for path in flags.results {
+            let label = label_of(path)
+            entries.push(Entry {
+                label: label.clone(),
+                results: read_results(path)?,
+                baseline: read_results("${flags.baseline}/$label.json")?,
+            })
+        }
+        std.sys.write_text(flags.out, render(entries)?)?
+        0
+    } catch {
+        Unusable { detail } | arteria.core.BadResults { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+priv fn read_results(path: str) -> arteria.core.Results needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail Unusable { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+    let r = match move arteria.core.parse_results(text) {
+        .Ok(r) => r,
+        .Err(e) => { fail Unusable { detail: "$path: ${e.detail}" } }
+    }
+    if r.cases.is_empty() { fail Unusable { detail: "$path: no cases" } }
+    r
+}
+
+priv fn render(entries: Vec<Entry>) -> str fails { arteria.core.BadResults } {
+    let out = "# Results for the ${entries[0].results.suite} suite\n\n"
+    out.push("Written by `arteria-report` from saved answers. Do not edit.\n\n")
+    out.push("| Run | Answers passed | Cases that passed every run | Unreadable judgements | Unanswered |\n|---|---|---|---|---|\n")
+    for e in entries { out.push(totals(e)) }
+    out.push("\n## Against the baseline\n\n")
+    for e in entries { out.push(change(e.label, arteria.core.compare(e.baseline, e.results)?)) }
+    out.push("\n## Prompt changes\n\n")
+    for i in 1..entries.len() {
+        if model_of(entries[i - 1].label) != model_of(entries[i].label) { continue }
+        let c = arteria.core.compare(entries[i - 1].results, entries[i].results)?
+        out.push(change("${entries[i - 1].label} to ${entries[i].label}", c))
+    }
+    out.push("\n## Runs passed by each case\n\n| Case |")
+    for e in entries { out.push(" ${e.label} |") }
+    out.push("\n|---|")
+    for _ in entries { out.push("---|") }
+    out.push("\n")
+    for c in entries[0].results.cases {
+        out.push("| ${c.id} |")
+        for e in entries { out.push(" ${share(e.results, c.id)} |") }
+        out.push("\n")
+    }
+    out
+}
+
+priv fn totals(e: Entry) -> str {
+    let passed: u64 = 0
+    let total: u64 = 0
+    for c in e.results.cases {
+        passed = passed + passes(c)
+        total = total + c.verdicts.len()
+    }
+    let rate: u64 = arteria.core.pass_rate(passed, total)
+    let s = arteria.core.summarize(e.results)
+    "| ${e.label} | $passed of $total (${rate / 10}.${rate % 10}%) | ${s.stable} of ${s.cases} | ${s.broken_judgements} | ${s.unanswered} |\n"
+}
+
+priv fn passes(c: arteria.core.CaseResult) -> u64 {
+    let n: u64 = 0
+    for v in c.verdicts { if v is .Pass { n = n + 1 } }
+    n
+}
+
+priv fn change(title: str, c: arteria.core.Comparison) -> str {
+    if c.is_clean() && c.fixed.is_empty() { return "- **$title:** no regression\n" }
+    let out = "- **$title:** ${c.regressed.len()} regressed, ${c.missing.len()} missing, ${c.fixed.len()} fixed\n"
+    for r in c.regressed { out.push("  - regressed ${r.id}: ${code(r.note)}\n") }
+    for id in c.missing { out.push("  - missing $id\n") }
+    for id in c.fixed { out.push("  - fixed $id\n") }
+    out
+}
+
+priv fn share(r: arteria.core.Results, id: str) -> str {
+    for c in r.cases { if c.id == id { return "${passes(c)}/${c.verdicts.len()}" } }
+    "-"
+}
+
+/// `text` as one line of Markdown code.
+priv fn code(text: str) -> str {
+    "`${text.replace("`", "'").replace("\n", " ")}`"
+}
+
+/// The file name without its folder and `.json`.
+priv fn label_of(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    if name.ends_with(".json") { name[0..name.len() - 5].clone() } else { name }
+}
+
+/// The label up to its last hyphen.
+priv fn model_of(label: str) -> str {
+    let end = label.len()
+    for i in 0..label.len() { if label.byte(i) == '-' { end = i } }
+    label[0..end].clone()
+}

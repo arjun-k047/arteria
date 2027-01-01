@@ -1,0 +1,58 @@
+namespace arteria.offline.report
+
+const OLD: str = r#"{"suite":"tax","cases":[{"id":"a","verdicts":["Pass","Pass"]},{"id":"b","verdicts":["Pass",{"Fail":{"note":"no `date`"}}]}]}"#
+const NEW: str = r#"{"suite":"tax","cases":[{"id":"a","verdicts":["Pass",{"JudgeBroke":{"raw":"?"}}]},{"id":"b","verdicts":["Pass","Pass"]}]}"#
+
+fn flags() -> Report {
+    Report { results: ["r/m-x-v1.json", "r/m-x-v2.json"], baseline: "base", out: "report.md" }
+}
+
+/// Saves two runs and their baselines, and gives the exit code and standard error.
+fn outcome(v1: str, v2: str, base_v1: str, base_v2: str) -> (u8, str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("r/m-x-v1.json", v1)?
+    std.sys.write_text("r/m-x-v2.json", v2)?
+    std.sys.write_text("base/m-x-v1.json", base_v1)?
+    std.sys.write_text("base/m-x-v2.json", base_v2)?
+    provide { std.sys.Stdio.Capture } { (run(flags()), std.sys.Stdio.Capture.stderr_text()?) }
+}
+
+test "the report shows pass rates, the baseline verdict, prompt changes and every case" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("r")?
+        std.sys.Fs.make_dir_all("base")?
+        assert outcome(OLD, NEW, OLD, OLD)? == (0, "")
+        let text = std.sys.Fs.read_text("report.md")?
+        assert text.contains("| m-x-v1 | 3 of 4 (75.0%) | 1 of 2 | 0 | 0 |\n| m-x-v2 | 3 of 4 (75.0%) | 1 of 2 | 1 | 0 |\n")
+        assert text.contains("## Against the baseline\n\n- **m-x-v1:** no regression\n- **m-x-v2:** 1 regressed, 0 missing, 1 fixed\n  - regressed a: `the judge gave no verdict`\n  - fixed b\n")
+        assert text.contains("## Prompt changes\n\n- **m-x-v1 to m-x-v2:** 1 regressed, 0 missing, 1 fixed\n")
+        assert text.contains("| a | 2/2 | 1/2 |\n| b | 1/2 | 2/2 |\n")
+        let first = text.clone()
+        assert outcome(OLD, NEW, OLD, OLD)? == (0, "")
+        assert std.sys.Fs.read_text("report.md")? == first
+    }
+}
+
+test "runs of different models are not compared with each other" {
+    assert model_of("inkling-v1") == "inkling"
+    assert model_of("m-x-v2") == "m-x"
+    assert model_of("plain") == "plain"
+    assert label_of("a/b/nemotron-v1.json") == "nemotron-v1"
+}
+
+test "a note cannot break out of its code span" {
+    assert code("no `date`\n| x") == "`no 'date' | x`"
+}
+
+test "an unreadable file, a missing baseline or another suite exits 2 and writes nothing" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("r")?
+        std.sys.Fs.make_dir_all("base")?
+        assert outcome("{", NEW, OLD, NEW)?.0 == 2
+        assert outcome(OLD, NEW, OLD, NEW.replace("tax", "law"))?.0 == 2
+        assert outcome(OLD, r#"{"suite":"tax","cases":[]}"#, OLD, NEW)?.0 == 2
+        provide { std.sys.Stdio.Capture } { assert run(Report { baseline: "nowhere", ..flags() }) == 2 }
+        provide { std.sys.Stdio.Capture } { assert run(Report { results: [], ..flags() }) == 2 }
+        let written: Option<str> = try std.sys.Fs.read_text("report.md")
+        assert written is .None
+    }
+}

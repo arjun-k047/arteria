@@ -13,4 +13,7 @@ build/
 *.env
 *.key
 *.pem
-cassettes/
+cassettes/*
+
+# The recordings that CI grades
+!cassettes/tax/
