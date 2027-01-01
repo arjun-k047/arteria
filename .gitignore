@@ -17,3 +17,4 @@ cassettes/*
 
 # The recordings that CI grades
 !cassettes/tax/
+!cassettes/judge/

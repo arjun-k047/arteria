@@ -1,0 +1,2 @@
+nvidia/nemotron-3.5-super-vl-120b-a12b with prompt judge@a4adbe84c83c9643
+caught 24 of 24 bad answers, passed 12 of 12 good answers, 0 without a verdict
