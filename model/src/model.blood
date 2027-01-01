@@ -1,11 +1,18 @@
 /// A language model as a service. Every way of answering is a layer.
 namespace arteria.model
 
-/// One question for one model.
+/// One question for one model, and where it belongs in a run.
 @derive(std.Json, std.Eq, std.Show)
 pub struct Ask {
     pub model: str,
-    pub prompt: str,
+    /// Names the instructions and changes when they do. See [[prompt_id]].
+    pub prompt_id: str,
+    /// Sent before the question. May be empty.
+    pub instructions: str,
+    pub case_id: str,
+    /// Counts from 1.
+    pub run: u64,
+    pub question: str,
 }
 
 @derive(std.Json, std.Eq, std.Show)
@@ -15,8 +22,10 @@ pub struct Answer {
 
 @derive(std.Eq, std.Show)
 pub enum ModelError {
-    /// The layer holds no answer for this prompt.
-    NoAnswer { prompt: str },
+    /// The layer holds no answer for this case and run.
+    NoAnswer { case_id: str, run: u64 },
+    /// The layer holds an answer, but to something other than what was asked.
+    Stale { detail: str },
     /// The provider replied with an error status.
     Refused { status: u16 },
     /// The request or its reply did not get through.
@@ -25,13 +34,37 @@ pub enum ModelError {
     NotRecorded { detail: str },
 }
 
+/// One line for a person to read.
+pub fn ModelError.describe(e: ModelError) -> str {
+    match e {
+        .NoAnswer { case_id, run } => "none saved for case $case_id, run $run",
+        .Stale { detail } => detail.clone(),
+        .Refused { status } => "the provider replied with status $status",
+        .Broken { detail } => detail.clone(),
+        .NotRecorded { detail } => "the answer was not saved: $detail",
+    }
+}
+
+/// True when the same ask may work a little later: the provider was busy or failed on its side.
+pub fn ModelError.is_transient(e: ModelError) -> bool {
+    match e {
+        .Refused { status } => status == 429 || (status >= 500 && status <= 599),
+        _ => false,
+    }
+}
+
+/// A name for `instructions` that changes whenever their text does.
+pub fn prompt_id(name: str, instructions: str) -> str {
+    "$name@${std.text.fmt_hex_u64(std.hash.fnv1a(std.bytes.of_str(instructions)), 16)}"
+}
+
 pub shareable service Model {
     fn ask(q: Ask) -> Answer fails { ModelError }
 }
 
-/// A prompt and the answer [[Model.Script]] gives to it.
+/// A question and the answer [[Model.Script]] gives to it.
 pub struct Line {
-    pub prompt: str,
+    pub question: str,
     pub answer: str,
 }
 
@@ -39,8 +72,25 @@ pub struct Line {
 pub layer Model.Script(move lines: Vec<Line>): Model {
     fn ask(q: Ask) -> Answer fails { ModelError } {
         for line in lines {
-            if line.prompt == q.prompt { return Answer { text: line.answer.clone() } }
+            if line.question == q.question { return Answer { text: line.answer.clone() } }
         }
-        fail ModelError.NoAnswer { prompt: q.prompt.clone() }
+        fail ModelError.NoAnswer { case_id: q.case_id.clone(), run: q.run }
+    }
+}
+
+/// Answers from a cassette only.
+pub layer Model.Replay(move tape: Cassette): Model {
+    fn ask(q: Ask) -> Answer fails { ModelError } {
+        tape.find(q)?
+    }
+}
+
+/// Answers from a cassette where it can and passes the other asks on, so a stopped run can continue.
+/// A cassette from another model, prompt or question is refused, not mixed in.
+pub layer Model.Cache(move tape: Cassette): Model needs { Model } {
+    fn ask(q: Ask) -> Answer fails { ModelError } {
+        let found = tape.find(q)
+        if found is .Err(.NoAnswer { .. }) { return Model.ask(q)? }
+        found?
     }
 }

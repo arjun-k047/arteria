@@ -1,0 +1,16 @@
+namespace arteria.model
+
+/// A stored `fn` value cannot carry services, so this stops compiling as soon as one of these
+/// functions needs files, the network or anything else from the host. Every public function in
+/// `model` belongs here; `scripts/check-purity.sh` refuses one that is missing.
+test "cassette functions need nothing from the host" {
+    let describe: fn(ModelError) -> str = ModelError.describe
+    let _: fn(ModelError) -> bool = ModelError.is_transient
+    let _: fn(str, str) -> str = prompt_id
+    let _: fn(Ask, Answer, u64) -> Entry = Entry.new
+    let _: fn(Entry) -> str = Entry.to_line
+    let _: fn(str) -> Result<Cassette, BadCassette> = parse_cassette
+    let _: fn(Cassette) -> u64 = Cassette.runs
+    let _: fn(Cassette, Ask) -> Result<Answer, ModelError> = Cassette.find
+    assert describe(ModelError.Refused { status: 429 }) == "the provider replied with status 429"
+}

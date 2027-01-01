@@ -1,0 +1,27 @@
+/// Asks again when the provider is busy.
+namespace arteria.live
+
+/// Times an ask is repeated after the first try.
+const MAX_RETRIES: u64 = 5
+
+/// About 1, 2, 4, 8 and 16 seconds. Jitter shortens each wait by up to half, so asks that were turned
+/// away together do not all come back together.
+priv fn backoff() -> schedule.Schedule {
+    schedule.exponential(schedule.secs(1)).jittered(.Equal)?.with_recurs(MAX_RETRIES)? catch {
+        schedule.Error { .. } => schedule.never()
+    }
+}
+
+/// Repeats an ask the provider refused with 429 or a 5xx status, waiting longer each time. Other
+/// failures, and the last of too many, go to the caller.
+///
+/// Provide it after [[Limit]], so that repeats count towards the limit too. `seed` picks the jitter.
+pub layer Retry(seed: u64): arteria.model.Model needs { arteria.model.Model, std.sys.Clock } {
+    let waits: schedule.Schedule = backoff()
+
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
+        let own_seed = std.hash.wyhash(std.bytes.of_str("${q.run} ${q.case_id}"), seed)
+        let outcome = schedule.retry_if(waits, own_seed, { _ => try arteria.model.Model.ask(q) }, { e => e.is_transient() })
+        outcome?
+    }
+}

@@ -3,7 +3,14 @@ namespace arteria.nim
 const PATH: str = "/v1/chat/completions"
 
 fn ok_ask() -> arteria.model.Ask {
-    arteria.model.Ask { model: "nvidia/test", prompt: "Reply with the word ok" }
+    arteria.model.Ask {
+        model: "nvidia/test",
+        prompt_id: "none",
+        instructions: "",
+        case_id: "ok",
+        run: 1,
+        question: "Reply with the word ok",
+    }
 }
 
 /// Two text chunks, a reasoning chunk, a chunk with no choices, then the end marker.
@@ -58,5 +65,14 @@ test "a stream that stops before the end marker is not an answer" {
         http.ClientStubCtrl.on_post(PATH, 200, STREAM.replace("data: [DONE]", ""))
         assert (try arteria.model.Model.ask(ok_ask())) is .Err(.Broken { .. })
         assert http.ClientStubCtrl.open_body_count() == 0
+    }
+}
+
+test "instructions are sent first, as the system message" {
+    provide { http.Client.Stub(http.ClientStubConfig.empty()), Nim } {
+        http.ClientStubCtrl.on_post(PATH, 200, STREAM)
+        let _ = arteria.model.Model.ask(arteria.model.Ask { instructions: "Be brief", ..ok_ask() })?
+        let .Json { data } = http.ClientStubCtrl.requests()[0].body else { fail std.Malformed { at: 0 } }
+        assert data.contains("\"messages\":[{\"role\":\"system\",\"content\":\"Be brief\"},{\"role\":\"user\",\"content\":\"Reply with the word ok\"}]")
     }
 }

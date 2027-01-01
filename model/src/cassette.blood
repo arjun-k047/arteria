@@ -1,0 +1,100 @@
+/// Saved answers: JSON lines, one answer per case and run, all from one model and one prompt.
+namespace arteria.model
+
+/// The most runs a cassette may hold for a case.
+const MAX_RUN: u64 = 20
+
+/// One line of a cassette.
+@derive(std.Json, std.Eq, std.Show)
+pub struct Entry {
+    pub case_id: str,
+    pub run: u64,
+    pub model: str,
+    pub prompt_id: str,
+    pub question: str,
+    pub latency_ms: u64,
+    pub text: str,
+}
+
+@derive(std.Eq, std.Show)
+pub struct Cassette {
+    pub entries: Vec<Entry>,
+}
+
+@derive(std.Eq, std.Show)
+pub struct BadCassette {
+    pub line: u64,
+    pub problem: str,
+}
+
+pub fn Entry.new(q: Ask, answer: Answer, latency_ms: u64) -> Entry {
+    Entry {
+        case_id: q.case_id.clone(),
+        run: q.run,
+        model: q.model.clone(),
+        prompt_id: q.prompt_id.clone(),
+        question: q.question.clone(),
+        latency_ms,
+        text: answer.text.clone(),
+    }
+}
+
+/// The entry as one line, with its line break.
+pub fn Entry.to_line(e: Entry) -> str {
+    let out = std.json.encode(e)
+    out.push("\n")
+    out
+}
+
+/// Refuses a cassette that could not be graded fairly: an unreadable line, a run out of range, an
+/// answer given twice, or answers from more than one model or prompt.
+pub fn parse_cassette(text: str) -> Result<Cassette, BadCassette> {
+    let out = Cassette { entries: [] }
+    let seen: Set<str> = Set.new()
+    let line: u64 = 0
+    for raw in text.lines() {
+        line = line + 1
+        let e = try { std.json.decode<Entry>(raw)? } catch {
+            why => { return bad_line(line, "is not a saved answer: $why") }
+        }
+        if e.run < 1 || e.run > MAX_RUN { return bad_line(line, "run must be 1 to $MAX_RUN") }
+        if !seen.insert("${e.run} ${e.case_id}") {
+            return bad_line(line, "case ${e.case_id}, run ${e.run} is already answered")
+        }
+        if !out.entries.is_empty() {
+            let first = out.entries[0].clone()
+            if e.model != first.model || e.prompt_id != first.prompt_id {
+                return bad_line(line, "comes from another model or prompt than line 1")
+            }
+        }
+        out.entries.push(move e)
+    }
+    if out.entries.is_empty() { return bad_line(1, "the cassette is empty") }
+    .Ok(out)
+}
+
+priv fn bad_line(line: u64, problem: str) -> Result<Cassette, BadCassette> {
+    .Err(BadCassette { line, problem: problem.clone() })
+}
+
+/// The highest run any case was asked for.
+pub fn Cassette.runs(c: Cassette) -> u64 {
+    let most: u64 = 0
+    for e in c.entries { most = std.num.max<u64>(most, e.run) }
+    most
+}
+
+/// The saved answer to `q`. An answer to an older wording of the question is `Stale`.
+pub fn Cassette.find(c: Cassette, q: Ask) -> Result<Answer, ModelError> {
+    for e in c.entries {
+        if e.case_id != q.case_id || e.run != q.run { continue }
+        if e.model != q.model || e.prompt_id != q.prompt_id {
+            return .Err(ModelError.Stale { detail: "the saved answer is from another model or prompt" })
+        }
+        if e.question != q.question {
+            return .Err(ModelError.Stale { detail: "the question changed after the answer was saved" })
+        }
+        return .Ok(Answer { text: e.text.clone() })
+    }
+    .Err(ModelError.NoAnswer { case_id: q.case_id.clone(), run: q.run })
+}

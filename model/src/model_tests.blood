@@ -1,57 +1,93 @@
 namespace arteria.model
 
-const MINUTE_NS: u64 = 60_000_000_000
-
-fn hello() -> Ask { Ask { model: "m", prompt: "say hi" } }
-
-test "a recorded ask returns the answer and saves it" {
-    provide { std.sys.MemFs, Model.Script([Line { prompt: "say hi", answer: "hi" }]), Model.Record("run.jsonl") } {
-        assert Model.ask(hello())?.text == "hi"
-        let saved = std.sys.Fs.read_text("run.jsonl")?
-        assert saved == "{\"ask\":{\"model\":\"m\",\"prompt\":\"say hi\"},\"answer\":{\"text\":\"hi\"}}\n"
+fn ask_for(case_id: str, run: u64) -> Ask {
+    Ask {
+        model: "m",
+        prompt_id: "v1",
+        instructions: "be brief",
+        case_id: case_id.clone(),
+        run,
+        question: "why $case_id?",
     }
 }
 
-test "recording appends one line per ask" {
-    provide { std.sys.MemFs, Model.Script([Line { prompt: "say hi", answer: "hi" }]), Model.Record("run.jsonl") } {
-        let _ = Model.ask(hello())?
-        let _ = Model.ask(hello())?
-        let saved = std.sys.Fs.read_text("run.jsonl")?
-        let first = std.json.decode<Entry>(saved.lines()[0])?
-        assert saved.lines().len() == 2
-        assert first == Entry { ask: hello(), answer: Answer { text: "hi" } }
+fn saved(case_id: str, run: u64, text: str) -> Entry {
+    Entry.new(ask_for(case_id, run), Answer { text: text.clone() }, 12)
+}
+
+test "an entry is one line of JSON and reads back" {
+    let e = saved("a", 1, "line one\nline \"two\"")
+    let line = e.to_line()
+    assert line == "{\"case_id\":\"a\",\"run\":1,\"model\":\"m\",\"prompt_id\":\"v1\",\"question\":\"why a?\",\"latency_ms\":12,\"text\":\"line one\\nline \\\"two\\\"\"}\n"
+    assert parse_cassette(line) == Result.Ok(Cassette { entries: [e.clone()] })
+}
+
+test "any answer text survives being saved" (seed: u64, mut t: std.Tape) {
+    let text = ""
+    for _ in 0..t.pick(30) {
+        text.push(["a", " ", "\n", "\r\n", "\"", "\\", "$$", "\u{2028}", "\u{e9}", "\u{1f600}", "\u{0}", "{", "}"][t.pick(13)])
+    }
+    let e = saved("a", 1, text)
+    assert parse_cassette(e.to_line()) == Result.Ok(Cassette { entries: [e.clone()] })
+}
+
+fn problem(text: str) -> str {
+    match parse_cassette(text) {
+        .Ok(_) => "accepted",
+        .Err(e) => "${e.line}: ${e.problem}",
     }
 }
 
-test "a service op passes its failure through every layer" {
-    provide { std.sys.MemFs, Model.Script([]), Model.Record("run.jsonl") } {
-        assert (try Model.ask(hello())) == Result.Err(ModelError.NoAnswer { prompt: "say hi" })
-        assert !std.sys.Fs.exists("run.jsonl")?
+test "a cassette that cannot be graded fairly is refused by line" {
+    let one = saved("a", 1, "x").to_line()
+    assert problem("") == "1: the cassette is empty"
+    assert problem("$one$one") == "2: case a, run 1 is already answered"
+    assert problem("$one{\"case_id\":\"b\"").starts_with("2: is not a saved answer")
+    assert problem(saved("a", 0, "x").to_line()) == "1: run must be 1 to 20"
+    assert problem(saved("a", 21, "x").to_line()) == "1: run must be 1 to 20"
+    let other = Ask { model: "n", ..ask_for("b", 1) }
+    let mixed = Entry.new(other, Answer { text: "x" }, 1).to_line()
+    assert problem("$one$mixed") == "2: comes from another model or prompt than line 1"
+}
+
+test "the number of runs is the highest one saved" {
+    assert (Cassette { entries: [saved("a", 1, "x"), saved("b", 3, "y"), saved("a", 2, "z")] }).runs() == 3
+}
+
+test "replay gives each run its own answer" {
+    provide { Model.Replay(Cassette { entries: [saved("a", 2, "two"), saved("a", 1, "one")] }) } {
+        assert Model.ask(ask_for("a", 1))?.text == "one"
+        assert Model.ask(ask_for("a", 2))?.text == "two"
+        assert (try Model.ask(ask_for("a", 3))) == Result.Err(ModelError.NoAnswer { case_id: "a", run: 3 })
     }
 }
 
-test "100 asks never exceed 35 in any 60 virtual seconds" {
-    let sent = std.sync.Shared.new_mutex<Vec<u64>>([])
-    defer std.sync.Shared.release_mutex(move sent)
-    provide { std.tasks.Tasks.Deterministic, std.tasks.SimClock, Stamped(sent), Model.Limit(35) } {
-        let answered = std.tasks.for_n_bounded(100, 4) { _ => (try Model.ask(hello())).is_ok() }
-        assert !answered.contains(false)
+test "replay refuses an answer to something else" {
+    provide { Model.Replay(Cassette { entries: [saved("a", 1, "one")] }) } {
+        assert (try Model.ask(Ask { question: "new wording", ..ask_for("a", 1) })) is .Err(.Stale { .. })
+        assert (try Model.ask(Ask { model: "n", ..ask_for("a", 1) })) is .Err(.Stale { .. })
+        assert (try Model.ask(Ask { prompt_id: "v2", ..ask_for("a", 1) })) is .Err(.Stale { .. })
     }
-    let times: Vec<u64> = []
-    std.sync.Shared.with_mutex(sent) { mut log => times = log.clone() }
-    assert times.len() == 100
-    times.sort()
-    for i in 35..times.len() {
-        assert times[i] - times[i - 35] >= MINUTE_NS
-    }
-    assert times[99] < 3 * MINUTE_NS
 }
 
-/// Answers at once and notes the virtual time each ask arrived.
-layer Stamped(log: std.sync.Shared<std.sync.Mutex<Vec<u64>>>): Model needs { std.sys.Clock } {
-    fn ask(q: Ask) -> Answer fails { ModelError } {
-        let now = std.sys.Clock.now()
-        std.sync.Shared.with_mutex(log) { mut times => times.push(now) }
-        Answer { text: q.prompt.clone() }
+test "the cache answers what it has and passes the rest on" {
+    let line = Line { question: "why a?", answer: "fresh" }
+    provide { Model.Script([line]), Model.Cache(Cassette { entries: [saved("a", 1, "saved")] }) } {
+        assert Model.ask(ask_for("a", 1))?.text == "saved"
+        assert Model.ask(ask_for("a", 2))?.text == "fresh"
+        assert (try Model.ask(Ask { prompt_id: "v2", ..ask_for("a", 1) })) is .Err(.Stale { .. })
     }
+}
+
+test "a prompt id follows the text of the instructions" {
+    assert prompt_id("v2", "be brief") == prompt_id("v2", "be brief")
+    assert prompt_id("v2", "be brief") != prompt_id("v2", "be brief.")
+    assert prompt_id("v2", "").starts_with("v2@")
+}
+
+test "only a busy or failing provider is worth asking again" {
+    for status in [429u16, 500, 503, 599] { assert (ModelError.Refused { status }).is_transient() }
+    for status in [400u16, 401, 404, 428, 600] { assert !(ModelError.Refused { status }).is_transient() }
+    assert !(ModelError.Broken { detail: "x" }).is_transient()
+    assert !(ModelError.Stale { detail: "x" }).is_transient()
 }

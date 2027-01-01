@@ -1,0 +1,13 @@
+/// Layers for real runs: saving answers, pacing and retrying.
+Package {
+    name: "arteria.live"
+    version: "0.1.0"
+    src: "src"
+    caps: [.Fs, .Clock]
+    test_caps: [.Scheduler]
+    deps: [
+        Dep { name: "arteria.model", source: .Path { path: "../model" }, caps: [] }
+        Dep { name: "ratelimit", source: .Blood, caps: [] }
+        Dep { name: "schedule", source: .Blood, caps: [.Clock] }
+    ]
+}

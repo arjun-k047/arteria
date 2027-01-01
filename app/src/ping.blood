@@ -17,7 +17,14 @@ pub fn ping(flags: Ping) -> u8 needs { std.sys.Fs, std.sys.Stdio, http.Client } 
         std.sys.Stdio.eprintln("arteria: no $KEY_NAME in the key file")
         return 1
     }
-    let question = arteria.model.Ask { model: flags.model.clone(), prompt: "Reply with the word ok" }
+    let question = arteria.model.Ask {
+        model: flags.model.clone(),
+        prompt_id: "ping",
+        instructions: "",
+        case_id: "ping",
+        run: 1,
+        question: "Reply with the word ok",
+    }
     provide { http.Client.Bearer(move key), arteria.nim.Nim } {
         match try arteria.model.Model.ask(question) {
             .Ok(answer) => {
@@ -25,19 +32,10 @@ pub fn ping(flags: Ping) -> u8 needs { std.sys.Fs, std.sys.Stdio, http.Client } 
                 0
             }
             .Err(e) => {
-                std.sys.Stdio.eprintln("arteria: ${explain(e)}")
+                std.sys.Stdio.eprintln("arteria: ${e.describe()}")
                 1
             }
         }
-    }
-}
-
-priv fn explain(e: arteria.model.ModelError) -> str {
-    match e {
-        .Refused { status } => "the provider replied with status $status",
-        .Broken { detail } => detail.clone(),
-        .NoAnswer { .. } => "no answer",
-        .NotRecorded { detail } => "the answer was not saved: $detail",
     }
 }
 

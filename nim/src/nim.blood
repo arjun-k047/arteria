@@ -40,11 +40,19 @@ priv fn broken(detail: str) -> arteria.model.ModelError {
     arteria.model.ModelError.Broken { detail: detail.clone() }
 }
 
+/// The instructions go first, as the system message, when there are any.
+priv fn messages(q: arteria.model.Ask) -> Vec<Message> {
+    let out: Vec<Message> = []
+    if !q.instructions.is_empty() { out.push(Message { role: "system", content: q.instructions.clone() }) }
+    out.push(Message { role: "user", content: q.question.clone() })
+    out
+}
+
 priv fn chat_request(q: arteria.model.Ask) -> http.ClientRequest {
     http.ClientRequest.post(CHAT_URL)
         .with_json(ChatRequest {
             model: q.model.clone(),
-            messages: [Message { role: "user", content: q.prompt.clone() }],
+            messages: messages(q),
             temperature: 0,
             stream: true,
         })

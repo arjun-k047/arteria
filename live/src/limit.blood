@@ -1,5 +1,5 @@
 /// Keeps asks under a provider's per-minute limit.
-namespace arteria.model
+namespace arteria.live
 
 /// A limiter that concurrent asks share.
 priv fn one_token_bucket(per_minute: u64) -> std.sync.Shared<std.sync.Mutex<ratelimit.Limiter>> {
@@ -17,11 +17,11 @@ priv fn release(move bucket: std.sync.Shared<std.sync.Mutex<ratelimit.Limiter>>)
 ///
 /// The bucket holds a single token: a larger burst on top of the steady rate would let more than
 /// `per_minute` asks into one window.
-pub layer Model.Limit(per_minute: u64): Model needs { Model, std.sys.Clock } {
+pub layer Limit(per_minute: u64): arteria.model.Model needs { arteria.model.Model, std.sys.Clock } {
     let bucket: std.sync.Shared<std.sync.Mutex<ratelimit.Limiter>> = one_token_bucket(per_minute)
     defer release(move bucket)
 
-    fn ask(q: Ask) -> Answer fails { ModelError } {
+    fn ask(q: arteria.model.Ask) -> arteria.model.Answer fails { arteria.model.ModelError } {
         let now = std.sys.Clock.now()
         let wait: u64 = 0
         std.sync.Shared.with_mutex(bucket) { mut b =>
@@ -32,6 +32,6 @@ pub layer Model.Limit(per_minute: u64): Model needs { Model, std.sys.Clock } {
             }
         }
         std.sys.Clock.sleep(std.time.nanos(wait))
-        Model.ask(q)?
+        arteria.model.Model.ask(q)?
     }
 }
