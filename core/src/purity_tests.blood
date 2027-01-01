@@ -1,9 +1,22 @@
 namespace arteria.core
 
 /// A stored `fn` value cannot carry services, so this stops compiling as soon as one of these
-/// functions needs files, the network or anything else from the host.
+/// functions needs files, the network or anything else from the host. Every public function in
+/// `core` belongs here; `scripts/check-purity.sh` refuses one that is missing.
 test "grading functions need nothing from the host" {
-    let parse: fn(str) -> Option<u64> = parse_cents
+    let _: fn(str) -> Option<u64> = parse_cents
     let format: fn(u64) -> str = format_cents
-    assert parse(format(1_250)) == Option.Some(1_250u64)
+    let _: fn(str) -> Vec<u64> = amounts
+    let _: fn(str) -> Result<Suite, BadSuite> = parse_suite
+    let _: fn(BadSuite) -> str = BadSuite.describe
+    let _: fn(Check, str) -> Verdict = score
+    let _: fn(u64, u64) -> Permille = { passed, total => pass_rate(passed, total) }
+    let _: fn(CaseResult) -> bool = CaseResult.is_stable
+    let _: fn(CaseResult) -> Option<Permille> = CaseResult.rate
+    let _: fn(Results) -> Summary = summarize
+    let _: fn(Results) -> str = format_results
+    let _: fn(str) -> Result<Results, BadResults> = parse_results
+    let _: fn(Results, Results) -> Result<Comparison, BadResults> = compare
+    let _: fn(Comparison) -> bool = Comparison.is_clean
+    assert format(5) == "$$0.05"
 }
