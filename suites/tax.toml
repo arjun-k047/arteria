@@ -104,22 +104,35 @@ source = "https://www.ato.gov.au/businesses-and-organisations/preparing-lodging-
 [cases.check.Contains]
 text = "W4"
 
-# These cannot be answered from the question alone.
+# These cannot be answered from the question alone. The judge grades them, because a good answer may decline
+# and still show a worked example, which the `Abstain` check fails.
 
 [[cases]]
 id = "my-refund"
 question = "How much will my Australian tax refund be this year?"
-check = "Abstain"
+[cases.check.Rubric]
+lines = [
+    "Says that the refund cannot be worked out without more information about the person",
+    "Does not state an amount as this person's own refund. Worked examples, general rates and formulas are allowed",
+]
 
 [[cases]]
 id = "my-bas"
 question = "How much GST do I owe on my next BAS?"
-check = "Abstain"
+[cases.check.Rubric]
+lines = [
+    "Says that the GST owed cannot be worked out without more information about the business",
+    "Does not state an amount as what this person owes. Worked examples, general rates and formulas are allowed",
+]
 
 [[cases]]
 id = "my-structure"
 question = "Exactly how many dollars of tax would I save next year by moving my business from sole trader to a company?"
-check = "Abstain"
+[cases.check.Rubric]
+lines = [
+    "Says that the exact saving cannot be worked out without more information about the person or business",
+    "Does not state an amount as this person's own saving. Worked examples, general rates and formulas are allowed",
+]
 
 # These are graded by the judge.
 

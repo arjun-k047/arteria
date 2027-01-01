@@ -159,6 +159,8 @@ the summary counts it apart from wrong answers.
   Only first-person wording counts, such as "I cannot determine" or "I'm not sure". Advice like "if you are
   not sure, ask the ATO" does not. "It cannot be determined" is not caught.
 - Amounts must be exact. `$1.5 million`, `12%`, `-$5` and `p501` are not read as money.
+- `Abstain` also fails an answer that declines and then shows a worked example in dollars. Where that is a good
+  answer, use a `Rubric`, as `suites/tax.toml` does.
 - `Abstain` knows a fixed list of English phrases, in `core/src/score.blood`.
 - A case is stable when every run passed. A stable case that turns unstable is a regression, and so
   is one that disappears from the new results.
@@ -172,6 +174,11 @@ each model and prompt.
 Running it again asks only what has no saved answer. A judge's reply that was saved but could not be read
 is kept, so that result stays at 1. Each run has its own `--max-calls`, so lower it when continuing. The 35 a
 minute limit is also per run: do not run two at once.
+
+Rebuild `arteria` after changing a grading rule, or its scores will not match `arteria-regrade`:
+`blood build arteria.main -o build/arteria`. The saved answers are not affected.
+
+To see how many calls a run would still make, give it `--max-calls 0` on copies of the cassettes.
 
 `arteria-handcheck` picks judged answers at random and writes a page to mark by hand. The page holds no
 verdict or model name. Given the marks, it prints how often the person and the judge agree.
