@@ -64,6 +64,9 @@ jobs:
       - name: Grade the recorded answers
         run: scripts/check-recordings.sh
 
+      - name: The page grades the same as the command line
+        run: scripts/build-page.sh && node scripts/check-page.mjs
+
       - name: Show the report
         if: always()
         run: |

@@ -1,0 +1,43 @@
+namespace arteria.offline.page
+
+/// Builds a page from small files and gives the exit code, the page and standard error.
+fn built(template: str, answers: Vec<str>) -> (u8, str, str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.write_text("t.html", template)?
+    std.sys.write_text("g.wasm", "abcd")?
+    std.sys.write_text("s.toml", "suite")?
+    std.sys.write_text("one.jsonl", "</script><b>")?
+    std.sys.write_text("one.judge.jsonl", "reply")?
+    std.sys.write_text("p.html", "")?
+    provide { std.sys.Stdio.Capture } {
+        let code = run(Page { answers: answers.clone(), template: "t.html", wasm: "g.wasm", suite: "s.toml", out: "p.html" })
+        (code, std.sys.Fs.read_text("p.html")?, std.sys.Stdio.Capture.stderr_text()?)
+    }
+}
+
+test "the data goes into the template, and cannot end its script element" {
+    provide { std.sys.MemFs } {
+        let (code, page, err) = built("<a>@@DATA@@</a>", ["one.jsonl"])?
+        assert err == ""
+        assert code == 0
+        assert page == "<a>{\"wasm\":\"YWJjZA==\",\"suite\":\"suite\",\"recordings\":[{\"name\":\"one\",\"answers\":\"\\u003c/script>\\u003cb>\",\"judgements\":\"reply\"}]}</a>"
+    }
+}
+
+test "a template without exactly one slot is refused, and nothing is written" {
+    provide { std.sys.MemFs } {
+        for template in ["<a></a>", "@@DATA@@ @@DATA@@"] {
+            let (code, page, err) = built(template, ["one.jsonl"])?
+            assert code == 2 && page == ""
+            assert err == "arteria: t.html: needs @@DATA@@ exactly once\n"
+        }
+    }
+}
+
+test "missing answers are refused" {
+    provide { std.sys.MemFs } {
+        let none: Vec<str> = []
+        assert built("@@DATA@@", none)?.0 == 2
+        assert built("@@DATA@@", ["two.jsonl"])?.0 == 2
+        assert built("@@DATA@@", ["one.txt"])?.0 == 2
+    }
+}

@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arteria</title>
+<style>
+:root { color-scheme: dark; --ground: #26272b; --raised: #313338; --line: #4a4d55; --text: #fff; --quiet: #c3c6ce; --pass: #7fd6a2; --fail: #ff9c8f; --odd: #f2c879; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--ground); color: var(--text); font: 16px/1.5 system-ui, sans-serif; }
+main { max-width: 84rem; margin: 0 auto; padding: 1.5rem 1rem 4rem; display: grid; gap: 2rem; }
+@media (min-width: 64rem) { main { grid-template-columns: 26rem minmax(0, 1fr); align-items: start; } .inputs { position: sticky; top: 1.5rem; } }
+h1 { font-size: 1.35rem; margin: 0 0 .25rem; }
+p { margin: 0 0 1rem; }
+.quiet { color: var(--quiet); }
+label, legend { display: block; font-weight: 600; margin-bottom: .25rem; }
+.field { margin: 0 0 1rem; }
+select, textarea, input[type=file], button { font: inherit; color: var(--text); background: var(--raised); border: 1px solid var(--line); border-radius: 6px; padding: .5rem .6rem; }
+select, input[type=file] { width: 100%; }
+textarea { width: 100%; height: min(26rem, 45vh); font: 13px/1.5 ui-monospace, monospace; resize: vertical; white-space: pre; }
+button { cursor: pointer; }
+button.main { background: #fff; color: #1d1e21; border-color: #fff; font-weight: 600; }
+button:disabled { opacity: .5; cursor: default; }
+:focus-visible { outline: 2px solid #9ec5ff; outline-offset: 2px; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+#score { font-size: 1.75rem; line-height: 1.25; font-weight: 600; margin: 0 0 .25rem; }
+#error { border: 1px solid var(--fail); border-radius: 6px; padding: .75rem 1rem; overflow-wrap: anywhere; }
+#cases { border-top: 1px solid var(--line); margin-top: 1rem; }
+#cases > details { border-bottom: 1px solid var(--line); }
+#cases summary { display: grid; grid-template-columns: 4.5rem minmax(0, 1fr); gap: .25rem 1rem; padding: .7rem .25rem; cursor: pointer; list-style: none; }
+#cases summary::-webkit-details-marker { display: none; }
+#cases summary:hover { background: var(--raised); }
+.tally { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.name { font-weight: 600; overflow-wrap: anywhere; }
+.note { grid-column: 2; color: var(--quiet); overflow-wrap: anywhere; }
+.pass { color: var(--pass); } .fail { color: var(--fail); } .odd { color: var(--odd); }
+.body { padding: 0 .25rem 1rem; }
+.answer { background: var(--raised); border-radius: 6px; padding: .75rem 1rem; margin: .25rem 0 1rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+pre { background: var(--raised); border-radius: 6px; padding: .75rem 1rem; overflow-x: auto; font: 13px/1.5 ui-monospace, monospace; }
+a { color: #9ec5ff; }
+.text { margin-top: 1.5rem; }
+.text > summary { cursor: pointer; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<section class="inputs" aria-label="What to grade">
+  <h1>Arteria</h1>
+  <p class="quiet">Grades saved answers again, here in your browser. Nothing is sent anywhere.</p>
+  <div class="field"><label for="recording">Saved answers</label><select id="recording"></select></div>
+  <div id="own" hidden>
+    <div class="field"><label for="answers">Answers file (.jsonl)</label><input type="file" id="answers" accept=".jsonl"></div>
+    <div class="field"><label for="judgements">Judge replies (.judge.jsonl), if the suite has rubrics</label><input type="file" id="judgements" accept=".jsonl"></div>
+  </div>
+  <div class="field"><label for="suite">Questions and checks</label><textarea id="suite" spellcheck="false" autocomplete="off"></textarea></div>
+  <div class="row"><button class="main" id="grade" disabled>Regrade</button><button id="reset">Undo my edits</button></div>
+</section>
+<section aria-label="Results">
+  <p id="error" role="alert" hidden></p>
+  <div id="results" hidden>
+    <div aria-live="polite"><p id="score"></p><p id="detail" class="quiet"></p><p id="change" hidden></p></div>
+    <label class="row"><input type="checkbox" id="only"> Only cases that did not pass every time</label>
+    <div id="cases"></div>
+    <details class="text"><summary>As text</summary><pre id="summary"></pre></details>
+  </div>
+</section>
+</main>
+<script type="application/json" id="data">@@DATA@@</script>
+<script>
+'use strict'
+const $ = id => document.getElementById(id)
+const data = JSON.parse($('data').textContent)
+const OWN = 'own-files'
+const WORDS = { Pass: 'passed', Fail: 'failed', JudgeBroke: 'could not be judged', NoAnswer: 'no answer' }
+const LOOKS = { Pass: 'pass', Fail: 'fail', JudgeBroke: 'odd', NoAnswer: 'odd' }
+const encode = text => new TextEncoder().encode(text)
+const compiled = WebAssembly.compile(Uint8Array.from(atob(data.wasm), c => c.charCodeAt(0)))
+
+// Each call gets a fresh instance, so a failed one leaves nothing behind.
+async function grade(suite, answers, judgements) {
+  const e = (await WebAssembly.instantiate(await compiled, {})).exports
+  e.__wasm_call_ctors?.()
+  const room = n => {
+    const at = e.blood_alloc(Math.max(n, 1), 16) >>> 0
+    if (at === 0) throw new Error('out of memory')
+    return at
+  }
+  const inputs = [suite, answers, judgements].flatMap(bytes => {
+    const at = room(bytes.length)
+    new Uint8Array(e.memory.buffer, at, bytes.length).set(bytes)
+    return [at, bytes.length]
+  })
+  for (let size = 1 << 20; ;) {
+    const at = room(size)
+    const length = e.grade(...inputs, at, size) >>> 0
+    if (length <= size) return JSON.parse(new TextDecoder().decode(new Uint8Array(e.memory.buffer, at, length)))
+    e.blood_free(at, size)
+    size = length
+  }
+}
+
+// A verdict is "Pass" or an object with one key, such as {"Fail": {"note": "..."}}.
+function read(verdict) {
+  if (typeof verdict === 'string') return { kind: verdict, note: '' }
+  const [kind, fields] = Object.entries(verdict)[0]
+  return { kind, note: Object.values(fields)[0] ?? '' }
+}
+
+const stable = c => c.verdicts.length > 0 && c.verdicts.every(v => read(v).kind === 'Pass')
+
+function make(tag, className, text) {
+  const node = document.createElement(tag)
+  if (className) node.className = className
+  if (text !== undefined) node.textContent = text
+  return node
+}
+
+function caseRow(c, text) {
+  const verdicts = c.verdicts.map(read)
+  const passed = verdicts.filter(v => v.kind === 'Pass').length
+  const row = make('details')
+  row.dataset.stable = stable(c)
+  const head = make('summary')
+  head.append(make('span', `tally ${stable(c) ? 'pass' : 'fail'}`, `${stable(c) ? '✓' : '✗'} ${passed}/${verdicts.length}`))
+  head.append(make('span', 'name', text.question))
+  const problem = verdicts.find(v => v.kind !== 'Pass')
+  head.append(make('span', 'note', problem ? `${c.id}: ${problem.note || WORDS[problem.kind]}` : c.id))
+  row.append(head)
+  const body = make('div', 'body')
+  if (text.source) {
+    const line = make('p', 'quiet', 'Expected answer from ')
+    const link = make('a', '', text.source)
+    link.href = text.source
+    link.target = '_blank'
+    link.rel = 'noopener noreferrer'
+    line.append(link)
+    body.append(line)
+  }
+  verdicts.forEach((v, i) => {
+    const line = make('div', '', `Answer ${i + 1} `)
+    line.append(make('strong', LOOKS[v.kind], WORDS[v.kind]))
+    if (v.note) line.append(`: ${v.note}`)
+    body.append(line)
+    if (text.answers[i] !== null && text.answers[i] !== undefined) body.append(make('div', 'answer', text.answers[i]))
+  })
+  row.append(body)
+  return row
+}
+
+function changes(before, after) {
+  const was = new Map(before.results.cases.map(c => [c.id, stable(c)]))
+  const moved = want => after.results.cases.filter(c => was.has(c.id) && was.get(c.id) !== want && stable(c) === want).map(c => c.id)
+  const better = moved(true)
+  const worse = moved(false)
+  const parts = []
+  if (better.length) parts.push(`now passing every time: ${better.join(', ')}`)
+  if (worse.length) parts.push(`no longer passing every time: ${worse.join(', ')}`)
+  return parts.length ? `With your edits, ${parts.join('; ')}.` : 'Your edits changed no case.'
+}
+
+function show(reply, before) {
+  $('error').hidden = reply.error === null
+  $('results').hidden = reply.error !== null
+  if (reply.error !== null) {
+    $('error').textContent = reply.error
+    return
+  }
+  const cases = reply.results.cases
+  const all = cases.flatMap(c => c.verdicts.map(read))
+  $('score').textContent = `${cases.filter(stable).length} of ${cases.length} cases passed every time`
+  $('detail').textContent = `${all.filter(v => v.kind === 'Pass').length} of ${all.length} answers passed. ${reply.model}, prompt ${reply.prompt}.` +
+    (reply.unused ? ` ${reply.unused} saved answers are for cases not in the suite.` : '')
+  $('change').hidden = before === null
+  if (before !== null) $('change').textContent = changes(before, reply)
+  $('cases').replaceChildren(...cases.map((c, i) => caseRow(c, reply.texts[i])))
+  $('summary').textContent = reply.summary
+  filter()
+}
+
+function filter() {
+  for (const row of $('cases').children) row.hidden = $('only').checked && row.dataset.stable === 'true'
+}
+
+async function inputs() {
+  const chosen = data.recordings.find(r => r.name === $('recording').value)
+  if (chosen) return [encode(chosen.answers), encode(chosen.judgements)]
+  const bytes = async file => file ? new Uint8Array(await file.arrayBuffer()) : new Uint8Array()
+  if (!$('answers').files[0]) return null
+  return [await bytes($('answers').files[0]), await bytes($('judgements').files[0])]
+}
+
+// Only the newest request may change the page.
+let newest = 0
+async function run() {
+  const mine = ++newest
+  let reply
+  let before = null
+  try {
+    const files = await inputs()
+    if (files === null) {
+      reply = { error: 'Choose an answers file to grade.' }
+    } else {
+      reply = await grade(encode($('suite').value), ...files)
+      if (reply.error === null && $('suite').value !== data.suite) {
+        const original = await grade(encode(data.suite), ...files)
+        if (original.error === null) before = original
+      }
+    }
+  } catch (problem) {
+    reply = { error: `The grader stopped: ${problem.message}` }
+  }
+  if (mine === newest) show(reply, before)
+}
+
+for (const r of data.recordings) $('recording').append(new Option(r.name, r.name))
+$('recording').append(new Option('My own files', OWN))
+function choose() {
+  $('own').hidden = $('recording').value !== OWN
+  run()
+}
+function follow() {
+  const name = decodeURIComponent(location.hash.slice(1))
+  if (data.recordings.some(r => r.name === name)) $('recording').value = name
+  choose()
+}
+$('suite').value = data.suite
+$('recording').addEventListener('change', choose)
+$('answers').addEventListener('change', run)
+$('judgements').addEventListener('change', run)
+$('grade').addEventListener('click', run)
+$('reset').addEventListener('click', () => { $('suite').value = data.suite; run() })
+$('only').addEventListener('change', filter)
+addEventListener('hashchange', follow)
+$('grade').disabled = false
+follow()
+</script>
+</body>
+</html>

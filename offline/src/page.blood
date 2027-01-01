@@ -1,0 +1,86 @@
+/// `arteria-page`: puts the grader, a suite and saved answers into one HTML file that needs no network.
+namespace arteria.offline.page
+
+/// Where the template takes its data.
+const SLOT: str = "@@DATA@@"
+
+@derive(cli.Command)
+pub struct Page {
+    @cli.Command(positional: true, help: "Saved answers, named NAME.jsonl, each with NAME.judge.jsonl beside it")
+    answers: Vec<str>,
+    @cli.Command(help: "HTML with @@DATA@@ where the data goes")
+    template: str,
+    @cli.Command(help: "The grader, built from arteria.web")
+    wasm: str,
+    @cli.Command(help: "Suite file")
+    suite: str,
+    @cli.Command(help: "Write the page here")
+    out: str,
+}
+
+@derive(std.Json)
+struct Data { wasm: str, suite: str, recordings: Vec<Recording> }
+
+@derive(std.Json)
+struct Recording { name: str, answers: str, judgements: str }
+
+/// Something wrong with a file, ready to show.
+struct Unusable { detail: str }
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs } {
+        cli.run_as<Page>("arteria-page", "") { flags => run(flags) }
+    }
+}
+
+/// Answers the exit code: 0 when the page was written and 2 when it could not be.
+pub fn run(flags: Page) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    try {
+        if flags.answers.is_empty() { fail Unusable { detail: "no saved answers given" } }
+        let template = read_file(flags.template)?
+        let parts = template.split(SLOT)
+        if parts.len() != 2 { fail Unusable { detail: "${flags.template}: needs $SLOT exactly once" } }
+        let data = Data {
+            wasm: base64(std.sys.Fs.read(flags.wasm)?),
+            suite: read_file(flags.suite)?,
+            recordings: [],
+        }
+        for path in flags.answers {
+            let stem = try { path.strip_suffix(".jsonl")? } catch {
+                std.NotFound { .. } => { fail Unusable { detail: "$path: must end in .jsonl" } }
+            }
+            data.recordings.push(Recording {
+                name: std.path.file_name(stem) ?? stem.clone(),
+                answers: read_file(path)?,
+                judgements: read_file("$stem.judge.jsonl")?,
+            })
+        }
+        std.sys.write_text(flags.out, "${parts[0]}${script_safe(std.json.encode(data))}${parts[1]}")?
+        0
+    } catch {
+        Unusable { detail } => {
+            std.sys.Stdio.eprintln("arteria: $detail")
+            2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("arteria: $path: $kind")
+            2
+        }
+    }
+}
+
+/// JSON that cannot end the script element it sits in.
+priv fn script_safe(json: str) -> str { json.replace("<", "\\u003c") }
+
+priv fn base64(bytes: [u8]) -> str {
+    let out: Vec<u8> = [0 for _ in 0..std.enc.base64_encoded_len(bytes.len(), std.enc.Base64.Standard)]
+    let _ = std.enc.base64_encode_into(bytes, std.enc.Base64.Standard, mut out)
+    out.to_str() ?? ""
+}
+
+priv fn read_file(path: str) -> str needs { std.sys.Fs } fails { Unusable, std.sys.IoError } {
+    try { std.sys.Fs.read_text(path)? } catch {
+        std.Malformed { .. } => { fail Unusable { detail: "$path: not UTF-8" } }
+        _ => ?
+    }
+}
